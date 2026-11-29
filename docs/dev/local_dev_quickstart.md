@@ -64,7 +64,9 @@ Nokia publishes the SR Linux container image for both `amd64` and `arm64` (Apple
     invoke start  # or invoke debug
     ```
 
-    Wait for Nautobot and both SR Linux containers to finish booting. An SR Linux container is ready when this command prints its hostname:
+    Wait for Nautobot and both SR Linux containers to finish booting. On the first start, Nautobot runs its database migrations, which takes a few minutes. `invoke start` returns before the migrations are complete. Nautobot is ready when [http://localhost:8080](http://localhost:8080) shows the login page. To follow the progress, run `invoke logs --follow`.
+
+    An SR Linux container is ready when this command prints its hostname:
 
     ```bash
     docker exec -u root srl1 sr_cli -d "info flat system name"

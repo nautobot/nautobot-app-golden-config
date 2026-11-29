@@ -79,7 +79,7 @@ Any PRs with fixes or improvements are very welcome!
 
 ## Local Development Quickstart
 
-For a quickstart guide to get a local dev instance of Nautobot with Golden Config using virtual network devices, see the [Local Dev Environment Quickstart Guide](dev/local_dev_quickstart.md). It deploys Nokia SR Linux containers with Docker and uses a GitHub repository in your own account for backups, intended configurations, and templates. No physical hardware or vendor license is required.
+For a quickstart guide to get a local dev instance of Nautobot with Golden Config using virtual network devices, see the [Local Dev Environment Quickstart Guide](https://docs.nautobot.com/projects/golden-config/en/latest/dev/local_dev_quickstart/). It deploys Nokia SR Linux containers with Docker and uses a GitHub repository in your own account for backups, intended configurations, and templates. No physical hardware or vendor license is required.
 
 ## Questions
 

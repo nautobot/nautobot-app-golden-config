@@ -1,0 +1,44 @@
+---
+# Nokia SR Linux lab devices for the Local Dev Environment Quickstart (docs/dev/local_dev_quickstart.md).
+# The image is public and available for amd64 and arm64.
+x-srlinux-common: &srlinux-common
+  image: "ghcr.io/nokia/srlinux:26.7.2"
+  privileged: true
+  environment:
+    SRLINUX: "1"
+  # The image entrypoint only prepares the container; sr_linux must be started explicitly.
+  command:
+    - "sudo"
+    - "-E"
+    - "bash"
+    - "-c"
+    - "touch /.dockerenv && /opt/srlinux/bin/sr_linux"
+
+services:
+  srl1:
+    <<: *srlinux-common
+    container_name: "srl1"
+    hostname: "srl1"
+    volumes:
+      - "./startup_configs/srl1/config.json:/etc/opt/srlinux/config.json:ro"
+
+  srl2:
+    <<: *srlinux-common
+    container_name: "srl2"
+    hostname: "srl2"
+    volumes:
+      - "./startup_configs/srl2/config.json:/etc/opt/srlinux/config.json:ro"
+
+  # srl3:
+  #   <<: *srlinux-common
+  #   container_name: "srl3"
+  #   hostname: "srl3"
+  #   volumes:
+  #     - "./startup_configs/srl3/config.json:/etc/opt/srlinux/config.json:ro"
+
+  # srl4:
+  #   <<: *srlinux-common
+  #   container_name: "srl4"
+  #   hostname: "srl4"
+  #   volumes:
+  #     - "./startup_configs/srl4/config.json:/etc/opt/srlinux/config.json:ro"

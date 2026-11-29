@@ -1,117 +1,140 @@
 # Local Dev Environment Quickstart Guide
 
-This repo is intended to quickly get a developer started with a local Golden Config instance using sample data, virtual Arista lab devices, and a local ephemeral Git server.
+This guide gets a developer started with a local Golden Config instance that uses sample data, virtual Nokia SR Linux lab devices, and a Git repository in your own GitHub account.
 
-By default, this guide will automatically deploy 2 Arista virtual cEOS devices and 1 Git server as Docker containers, then fully configure Nautobot and Golden Config with all required objects for 4 devices named "ceos[1-4]". Finally, it will run the inital Golden Config Job for backups, intended, and compliance against all 4 devices.
+By default, this guide deploys 2 Nokia SR Linux containers (`srl1` and `srl2`) next to Nautobot, then configures Nautobot and Golden Config with every object needed to back up, render, and check compliance for those devices. Finally, you run the Golden Config job that performs the backup, intended, and compliance steps against all devices.
 
-The number of devices can be specified when running the management command in step 6 below using the `--device-count` option.
-
-> Note: If creating more than 4 virtual devices, you will need to
-
-- Add new containers to development/docker-compose.arista.dev.yml
-- Create startup configs in `development/startup_configs/` to add additional devices and their corresponding IP addresses
-
-Follow these steps to quickly get a new dev instance spun up for Nautobot's [Golden Config App](https://github.com/nautobot/nautobot-app-golden-config).
+Nokia publishes the SR Linux container image for both `amd64` and `arm64` (Apple Silicon). No account or license is required to download it.
 
 ## Prerequisites
 
-This setup currently supports only Arista cEOS devices. Before starting, you will need to download the corresponding cEOS image for your CPU architecture from the Arista [software download site](https://www.arista.com/en/support/software-download). You will need a free Arista account to access the download.
-
-Once logged in, download the latest cEOS Lab image for your architecture:
-
-- x64 / Apple Intel: `cEOS64-lab-4.34.2F.tar.xz`
-- ARM / Apple Silicon: `cEOSarm-lab-4.34.2F.tar.xz`
-
-Once downloaded, you will need to import the image into Docker as shown in step 1 below.
-
-## Modifying Device Count (optional)
-
-### Docker Compose File
-
-If you want to modify the default number of devices (4) to another count, you will need to update the `development/docker-compose.arista.dev.yml` file to add/remove containers as needed.
-
-All devices need to follow this format, substituting `#` with the device number:
-
-```yaml
-  ceos#:  # e.g. ceos1, ceos2, etc.
-    <<: *ceos-common
-    container_name: "ceos#"  # e.g. ceos1, ceos2, etc.
-    hostname: "ceos#"  # e.g. ceos1, ceos2, etc.
-    volumes:
-      - "./startup_configs/ceos#/startup-config:/mnt/flash/startup-config"  # e.g. ceos1, ceos2, etc.
-```
-
-Additionally, you will need to create corresponding startup configs in `development/startup_configs/ceos#/startup-config`. Use the `startup-config-template` as a base config. Only the hostname needs to be updated. All other parameters should remain the same to ensure connectivity.
-
-Replace `#` with the device number below:
-
-```bash
-    mkdir -p development/startup_configs/ceos# # e.g. ceos1, ceos2, etc.
-    cp development/startup_configs/startup-config-template development/startup_configs/ceos#/startup-config
-    nano development/startup_configs/ceos#/startup-config
-    # Update hostname in the config file on line 2 to "ceos#" - e.g. ceos1, ceos2, etc.
-```
+- Docker (Docker Desktop on macOS or Windows).
+- Poetry, to run the `invoke` tasks of this repository.
+- A GitHub account. Golden Config pushes the device backups and intended configurations to a repository in your account.
 
 ## Setup Steps
 
-1. Import the corresponding Arista image based on your CPU architecture by issuing **one of** these commands.
+1. Create the GitHub repository.
+
+    Create a new **empty** repository in your GitHub account, for example `golden-config-lab`. Do not let GitHub add a README or a license. A private repository works.
+
+    Push the seed content from `development/dev_git_repo/` to it. The seed content contains the `backups/`, `intended/`, and `templates/` folders that Golden Config uses. Replace `<your-username>` with your GitHub username.
 
     ```bash
-    docker import cEOS64-lab-4.34.2F.tar.xz ceos:latest   # x64 image
-    docker import cEOSarm-lab-4.34.2F.tar.xz ceos:latest  # ARM image
+    cp -r development/dev_git_repo /tmp/golden-config-lab
+    cd /tmp/golden-config-lab
+    git init -b main
+    git add .
+    git commit -m "Initial Golden Config lab content"
+    git remote add origin https://github.com/<your-username>/golden-config-lab.git
+    git push -u origin main
+    cd -
     ```
 
-2. Build and import the Git server image, updating the existing `gclab` repo, or adding any new repos you want, before building the image (see development/gitserver_image/README.md for details).
+2. Create a GitHub token.
+
+    Golden Config needs a token to clone and push to the repository. In GitHub, open **Settings --> Developer settings --> Personal access tokens --> Fine-grained tokens** and click **Generate new token**.
+
+    - **Repository access**: select **Only select repositories** and pick the repository you created in step 1.
+    - **Permissions**: under **Repository permissions**, set **Contents** to **Read and write**.
+
+    Copy the token. GitHub shows it only once.
+
+3. Configure the credentials.
+
+    Copy `development/creds.example.env` to `development/creds.env` if you have not done so already, then add the repository details to `development/creds.env`. This file is ignored by Git.
 
     ```bash
-    docker build -t git-server:latest development/gitserver_image
+    LAB_GIT_URL=https://github.com/<your-username>/golden-config-lab.git
+    LAB_GIT_USERNAME=<your-username>
+    LAB_GIT_TOKEN=<your-token>
     ```
 
-3. Clone the Golden Config app and set up Poetry.
+    Only the management command in step 6 reads these variables. It stores the URL on a standard Nautobot Git Repository and creates 2 Secrets of the `environment-variable` provider, so Nautobot's normal Git repository sync reads the username and token from the container environment.
+
+4. Configure `invoke`.
+
+    Copy `invoke.example.yml` to `invoke.yml` and uncomment the `compose_files` block, including the line for `docker-compose.nokia.dev.yml`. This compose file adds the SR Linux containers to the standard development environment.
+
+5. Build and start the environment.
 
     ```bash
-    poetry build
     poetry install
-    poetry env activate
-    ```
-
-4. In your Golden Config local dev folder, copy `invoke.example.yml` to `invoke.yml` and uncomment all configuration lines, including the settings for Docker Compose files `docker-compose.arista.dev.yml` and `docker-compose.git.dev.yml`. Lastly, change setting `compose_dir` to point to the `development/` folder.
-
-5. Start the Nautobot Golden Config dev instance. Note: Wait for it and all 4 cEOS containers to fully boot up before proceeding.
-
-    ```bash
     invoke build
     invoke start  # or invoke debug
     ```
 
-6. Connect to the Nautobot container with `invoke cli` and run the management command `nautobot-server setup_local_dev_environment`. Specify the number of devices to create using the `--device-count` option. If not specified, it will default to 1 device.
+    Wait for Nautobot and both SR Linux containers to finish booting. An SR Linux container is ready when this command prints its hostname:
+
+    ```bash
+    docker exec -u root srl1 sr_cli -d "info flat system name"
+    ```
+
+6. Populate Nautobot.
+
+    Connect to the Nautobot container and run the management command. The `--device-count` option controls how many lab devices are created in Nautobot. It defaults to 2, which matches the number of containers started by `docker-compose.nokia.dev.yml`.
 
     ```bash
     invoke cli
     $ nautobot-server setup_local_dev_environment --device-count=2
     ```
 
-7. Login to [http://localhost:8080](http://localhost:8080) using the default admin/admin credentials.
+    The command creates, or reuses when they already exist:
 
-8. Navigate to `Jobs --> Jobs` and Run the Golden Config Job `Execute All Golden Configuration Jobs - Multiple Device`. Do not specify any parameters, as it will run against all configured devices.
+    - A location, a device role, the `Nokia` manufacturer, the `srlinux` platform and device type, and the `srl1..srlN` devices.
+    - Secrets and a Secrets Group that read `LAB_GIT_USERNAME` and `LAB_GIT_TOKEN` from the environment, and the `lab` Git Repository that points at `LAB_GIT_URL`.
+    - A Config Context that makes the backup job run `info flat` on SR Linux, so backups use the flat `set` format.
+    - Config Remove rules that strip the hashed user password and the encrypted SNMP community strings from backups. SR Linux salts and encrypts these values per device, so they cannot be compared with the template.
+    - The `DNS`, `NTP`, and `SNMP` compliance features and rules, a hier_config remediation setting, and the `Lab Settings` Golden Config setting with its dynamic group and GraphQL query.
+    - Constance settings that map the `nokia_srl` network driver to the `netmiko` framework, the netutils `linux` config parser, and the hier_config `nokia_srl` driver.
 
-## Optional
+7. Log in to [http://localhost:8080](http://localhost:8080) with the default `admin` / `admin` credentials.
 
-### Startup Configs
+8. Navigate to **Jobs --> Jobs** and run the Golden Config job `Execute All Golden Configuration Jobs - Multiple Device`. Do not select any filters, so the job runs against all lab devices.
 
-Modify the startup configs used by each `ceos` device in `development/startup_configs/ceos#/startup-config`
+    When the job finishes:
 
-### Clone Local Repos
+    - The `backups/` and `intended/` folders of your GitHub repository contain one `.cfg` file per device.
+    - **Golden Config --> Config Compliance** shows the `DNS`, `NTP`, and `SNMP` results per device. `srl1` is non-compliant for `NTP` and `SNMP` because its startup configuration is missing lines that the template renders.
+    - The detail view of a non-compliant feature shows the remediation configuration that hier_config generated.
 
-Once the Git server is up and running alongside Nautobot and Golden Config, you can clone any repo from it that was added into the build via `git clone http://localhost:3000/gclab`, or for a new folder/repo added, `git clone http://localhost:3000/<folder-name>`.
+## Lab Device Configuration
 
-No authentication is required.
+Each SR Linux container loads its startup configuration from `development/startup_configs/srl#/config.json`, which is mounted read-only at `/etc/opt/srlinux/config.json`. The configurations create the `lab` user with the password `labpass`, which matches `NAPALM_USERNAME` and `NAPALM_PASSWORD` in `development/development.env`.
 
-## Run Git Server Locally
+The startup configurations intentionally differ from the intended configuration that `templates/nokia_srl.j2` renders:
 
-To run the Git server container locally without incorporating it into Golden Config, build and run the image as follows:
+| Device | Differences from the intended configuration |
+|---|---|
+| `srl1` | Missing NTP server `10.1.1.1` and the `readwrite` SNMP access group. |
+| `srl2` | Missing the `readwrite` SNMP access group. |
+| `srl3` | Missing NTP server `10.1.1.1`. |
+| `srl4` | Fully compliant. |
 
-```bash
-docker build -t git-server:latest image/
-docker compose up -d
-```
+Because the file is mounted read-only, `save startup` on a lab device fails. Changes made on a device are lost when its container is recreated, which keeps the lab reproducible.
+
+To open the SR Linux CLI of a device, run `docker exec -u root -it srl1 sr_cli`. To test SSH from the Nautobot container, run `invoke cli` followed by `ssh lab@srl1`.
+
+## Adding More Devices
+
+`docker-compose.nokia.dev.yml` defines `srl1` and `srl2`. Definitions for `srl3` and `srl4` are present but commented out, and their startup configurations already exist. To run more than 4 devices, add a service and a startup configuration for each new device, replacing `#` with the device number:
+
+1. Add the service to `development/docker-compose.nokia.dev.yml`:
+
+    ```yaml
+      srl#:
+        <<: *srlinux-common
+        container_name: "srl#"
+        hostname: "srl#"
+        volumes:
+          - "./startup_configs/srl#/config.json:/etc/opt/srlinux/config.json:ro"
+    ```
+
+2. Create the startup configuration from the template and change the `host-name` value to `srl#`:
+
+    ```bash
+    mkdir -p development/startup_configs/srl#
+    cp development/startup_configs/config-template.json development/startup_configs/srl#/config.json
+    ```
+
+3. Start the new containers with `invoke start`, then run the management command again with the new total, for example `--device-count=5`. The command only adds the objects that do not exist yet.

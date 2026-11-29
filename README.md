@@ -77,6 +77,10 @@ If you need to view the fully generated documentation site, you can build it wit
 
 Any PRs with fixes or improvements are very welcome!
 
+## Local Development Quickstart
+
+For a quickstart guide to get a local dev instance of Nautobot with Golden Config using virtual network devices, see the [Local Dev Environment Quickstart Guide](https://docs.nautobot.com/projects/golden-config/en/latest/dev/local_dev_quickstart/). It deploys Nokia SR Linux containers with Docker and uses a GitHub repository in your own account for backups, intended configurations, and templates. No physical hardware or vendor license is required.
+
 ## Questions
 
 For any questions or comments, please check the [FAQ](https://docs.nautobot.com/projects/golden-config/en/latest/user/faq/) first. Feel free to also swing by the [Network to Code Slack](https://networktocode.slack.com/) (channel `#nautobot`), sign up [here](http://slack.networktocode.com/) if you don't have an account.

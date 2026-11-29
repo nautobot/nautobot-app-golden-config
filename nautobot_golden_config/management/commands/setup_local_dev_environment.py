@@ -5,10 +5,10 @@ import os
 from constance import config as constance_config
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DEFAULT_DB_ALIAS
-from django.db.utils import IntegrityError
+from django.db import DEFAULT_DB_ALIAS, transaction
 from nautobot.apps.choices import SecretsGroupAccessTypeChoices, SecretsGroupSecretTypeChoices
 from nautobot.dcim.models import Device, DeviceType, Location, LocationType, Manufacturer, Platform
+from nautobot.extras.choices import DynamicGroupTypeChoices
 from nautobot.extras.models import (
     ConfigContext,
     DynamicGroup,
@@ -93,6 +93,7 @@ class Command(BaseCommand):
     """Populate the database with default static data to use in a local dev environment."""
 
     help = __doc__
+    current_step = "Initial lookups"
 
     def add_arguments(self, parser):  # noqa: D102
         parser.add_argument(
@@ -158,209 +159,152 @@ class Command(BaseCommand):
 
     def _deploy_local_lab(self, db, devices):  # pylint: disable=too-many-locals,too-many-statements
         """Deploy a local lab environment for developing on the Golden Config app."""
-        status_active_obj = Status.objects.get(name="Active")
-        ct_device_obj = ContentType.objects.get(model="device")
+        status_active_obj = Status.objects.using(db).get(name="Active")
+        ct_device_obj = ContentType.objects.db_manager(db).get_for_model(Device)
 
-        # --- 1. Create LocationType and Location --- #
-        try:
-            location_type_obj, _ = LocationType.objects.using(db).get_or_create(name="Main")
-            location_type_obj.content_types.add(ct_device_obj)
-            location_type_obj.validated_save()
-            self.stdout.write(self.style.SUCCESS(f"Location Type {location_type_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Location Type"))
+        # --- 1. LocationType and Location --- #
+        self.current_step = "LocationType and Location"
+        location_type_obj, _ = LocationType.objects.using(db).get_or_create(name="Main")
+        location_type_obj.content_types.add(ct_device_obj)
+        self.stdout.write(self.style.SUCCESS(f"Location Type {location_type_obj} created"))
 
-        try:
-            location_obj, _ = Location.objects.using(db).get_or_create(
-                name="Data Center 1", location_type=location_type_obj, status=status_active_obj
-            )
-            self.stdout.write(self.style.SUCCESS(f"Location {location_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Location"))
+        location_obj, _ = Location.objects.using(db).get_or_create(
+            name="Data Center 1", location_type=location_type_obj, defaults={"status": status_active_obj}
+        )
+        self.stdout.write(self.style.SUCCESS(f"Location {location_obj} created"))
 
         # --- 2. Device Role --- #
-        try:
-            role_obj, _ = Role.objects.using(db).get_or_create(name="Lab Leaf", color="0000ff")
-            role_obj.content_types.add(ct_device_obj)
-            role_obj.validated_save()
-            self.stdout.write(self.style.SUCCESS(f"Device Role {role_obj} created"))
-        except IntegrityError:
-            self.stdout.write(self.style.ERROR("Error creating Device Role"))
+        self.current_step = "Device Role"
+        role_obj, _ = Role.objects.using(db).get_or_create(name="Lab Leaf", defaults={"color": "0000ff"})
+        role_obj.content_types.add(ct_device_obj)
+        self.stdout.write(self.style.SUCCESS(f"Device Role {role_obj} created"))
 
         # --- 3. Manufacturer --- #
-        try:
-            mfg_obj, _ = Manufacturer.objects.using(db).get_or_create(name=MANUFACTURER_NAME)
-            self.stdout.write(self.style.SUCCESS(f"Manufacturer {mfg_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Manufacturer"))
+        self.current_step = "Manufacturer"
+        mfg_obj, _ = Manufacturer.objects.using(db).get_or_create(name=MANUFACTURER_NAME)
+        self.stdout.write(self.style.SUCCESS(f"Manufacturer {mfg_obj} created"))
 
         # --- 4. Platform --- #
-        try:
-            platform_obj, _ = Platform.objects.using(db).get_or_create(
-                name=PLATFORM_NAME, manufacturer=mfg_obj, network_driver=NETWORK_DRIVER
-            )
-            self.stdout.write(self.style.SUCCESS(f"Platform {platform_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Platform"))
+        self.current_step = "Platform"
+        platform_obj, _ = Platform.objects.using(db).get_or_create(
+            name=PLATFORM_NAME, defaults={"manufacturer": mfg_obj, "network_driver": NETWORK_DRIVER}
+        )
+        self.stdout.write(self.style.SUCCESS(f"Platform {platform_obj} created"))
 
         # --- 5. Device Type and Interfaces --- #
-        try:
-            device_type_obj, _ = DeviceType.objects.using(db).get_or_create(
-                model=DEVICE_TYPE_MODEL, manufacturer=mfg_obj
+        self.current_step = "Device Type and Interfaces"
+        device_type_obj, _ = DeviceType.objects.using(db).get_or_create(model=DEVICE_TYPE_MODEL, manufacturer=mfg_obj)
+        for interface in INTERFACES:
+            device_type_obj.interface_templates.get_or_create(
+                name=interface["name"],
+                defaults={"type": interface["type"], "mgmt_only": interface.get("mgmt_only", False)},
             )
-            for interface in INTERFACES:
-                device_type_obj.interface_templates.get_or_create(
-                    name=interface["name"],
-                    defaults={"type": interface["type"], "mgmt_only": interface.get("mgmt_only", False)},
-                )
-            device_type_obj.validated_save()
-            self.stdout.write(self.style.SUCCESS(f"Device Type {device_type_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Device Type and Interfaces"))
+        self.stdout.write(self.style.SUCCESS(f"Device Type {device_type_obj} created"))
 
         # --- 6. Devices --- #
-        device_objects = []
-        try:
-            for device_name in devices:
-                device_obj, _ = Device.objects.using(db).get_or_create(
-                    name=device_name,
-                    device_type=device_type_obj,
-                    role=role_obj,
-                    platform=platform_obj,
-                    location=location_obj,
-                    status=status_active_obj,
-                )
-                device_objects.append(device_obj)
-            self.stdout.write(self.style.SUCCESS(f"Devices {', '.join([d.name for d in device_objects])} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Devices"))
-
-        # --- 7. Backup command --- #
-        # nornir-nautobot backs up SR Linux with `info` by default. The lab uses the flat `set` format instead.
-        try:
-            config_context_obj, _ = ConfigContext.objects.using(db).get_or_create(
-                name="Lab SR Linux config command", defaults={"data": {"config_command": "info flat"}}
-            )
-            config_context_obj.platforms.add(platform_obj)
-            self.stdout.write(self.style.SUCCESS(f"Config Context {config_context_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Config Context"))
-
-        # --- 8. Backup line removal --- #
-        try:
-            for rule_name, regex in CONFIG_REMOVE_RULES.items():
-                config_remove_obj, _ = ConfigRemove.objects.using(db).get_or_create(
-                    name=rule_name, platform=platform_obj, defaults={"regex": regex}
-                )
-                self.stdout.write(self.style.SUCCESS(f"Config Remove {config_remove_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Config Remove rules"))
-
-        # --- 9. Git Repository --- #
-        try:
-            git_repo_obj = self._create_git_repository(db)
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Git Repository"))
-
-        # --- 10. Remediation Setting --- #
-        try:
-            gc_remediation_obj, _ = RemediationSetting.objects.using(db).get_or_create(
-                platform=platform_obj, remediation_type=RemediationTypeChoice.TYPE_HIERCONFIG
-            )
-            self.stdout.write(self.style.SUCCESS(f"Remediation Setting {gc_remediation_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Remediation Setting"))
-
-        # --- 11. Compliance Features and Rules --- #
-        try:
-            for feature_name, match_config in COMPLIANCE_FEATURES.items():
-                gc_feature_obj, _ = ComplianceFeature.objects.using(db).get_or_create(
-                    name=feature_name, slug=feature_name.lower()
-                )
-
-                gc_rule_obj, _ = ComplianceRule.objects.using(db).get_or_create(
-                    feature=gc_feature_obj,
-                    platform=platform_obj,
-                    match_config=match_config,
-                    config_remediation=True,
-                )
-                self.stdout.write(
-                    self.style.SUCCESS(f"Compliance Feature {gc_feature_obj} and Rule {gc_rule_obj} created")
-                )
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Compliance Features and Rules"))
-
-        # --- 12. Enable Golden Config Jobs --- #
-        try:
-            Job.objects.filter(enabled=False).update(enabled=True)
-            self.stdout.write(self.style.SUCCESS("Golden Config Jobs enabled"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error enabling Golden Config Jobs"))
-
-        # --- 13. GraphQL Query --- #
-        try:
-            gql_query_obj, _ = GraphQLQuery.objects.using(db).get_or_create(
-                name="Golden Config Lab Query",
-                query=GRAPHQL_QUERY,
-            )
-            self.stdout.write(self.style.SUCCESS(f"GraphQL Query {gql_query_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating GraphQL Query"))
-
-        # --- 14. Dynamic Group for Golden Config --- #
-        try:
-            dynamic_group_obj, _ = DynamicGroup.objects.using(db).get_or_create(
-                name="GoldenConfigSetting Lab Settings scope",
-                group_type="dynamic-filter",
-                content_type_id=ct_device_obj.id,
-                filter={"platform": [PLATFORM_NAME]},
-            )
-            self.stdout.write(self.style.SUCCESS(f"Dynamic Group {dynamic_group_obj} created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Dynamic Group"))
-
-        # --- 15. Golden Config settings --- #
-        try:
-            GoldenConfigSetting.objects.using(db).get_or_create(
-                name="Lab Settings",
-                slug="lab-settings",
+        self.current_step = "Devices"
+        for device_name in devices:
+            Device.objects.using(db).get_or_create(
+                name=device_name,
+                location=location_obj,
                 defaults={
-                    "weight": 2000,
-                    "dynamic_group_id": dynamic_group_obj.id,
-                    "backup_repository": git_repo_obj,
-                    "intended_repository": git_repo_obj,
-                    "jinja_repository": git_repo_obj,
-                    "sot_agg_query": gql_query_obj,
-                    "backup_path_template": "backups/{{ obj.name }}.cfg",
-                    "intended_path_template": "intended/{{ obj.name }}.cfg",
-                    "jinja_path_template": "templates/{{ obj.platform.network_driver }}.j2",
+                    "device_type": device_type_obj,
+                    "role": role_obj,
+                    "platform": platform_obj,
+                    "status": status_active_obj,
                 },
             )
-            self.stdout.write(self.style.SUCCESS("Lab Golden Config Settings created"))
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error creating Lab Golden Config Settings"))
+        self.stdout.write(self.style.SUCCESS(f"Devices {', '.join(devices)} created"))
+
+        # --- 7. Backup command --- #
+        self.current_step = "Backup command"
+        # nornir-nautobot backs up SR Linux with `info` by default. The lab uses the flat `set` format instead.
+        config_context_obj, _ = ConfigContext.objects.using(db).get_or_create(
+            name="Lab SR Linux config command", defaults={"data": {"config_command": "info flat"}}
+        )
+        config_context_obj.platforms.add(platform_obj)
+        self.stdout.write(self.style.SUCCESS(f"Config Context {config_context_obj} created"))
+
+        # --- 8. Backup line removal --- #
+        self.current_step = "Backup line removal"
+        for rule_name, regex in CONFIG_REMOVE_RULES.items():
+            config_remove_obj, _ = ConfigRemove.objects.using(db).get_or_create(
+                name=rule_name, platform=platform_obj, defaults={"regex": regex}
+            )
+            self.stdout.write(self.style.SUCCESS(f"Config Remove {config_remove_obj} created"))
+
+        # --- 9. Git Repository --- #
+        self.current_step = "Git Repository"
+        git_repo_obj = self._create_git_repository(db)
+
+        # --- 10. Remediation Setting --- #
+        self.current_step = "Remediation Setting"
+        gc_remediation_obj, _ = RemediationSetting.objects.using(db).get_or_create(
+            platform=platform_obj, defaults={"remediation_type": RemediationTypeChoice.TYPE_HIERCONFIG}
+        )
+        self.stdout.write(self.style.SUCCESS(f"Remediation Setting {gc_remediation_obj} created"))
+
+        # --- 11. Compliance Features and Rules --- #
+        self.current_step = "Compliance Features and Rules"
+        for feature_name, match_config in COMPLIANCE_FEATURES.items():
+            gc_feature_obj, _ = ComplianceFeature.objects.using(db).get_or_create(
+                name=feature_name, defaults={"slug": feature_name.lower()}
+            )
+            gc_rule_obj, _ = ComplianceRule.objects.using(db).get_or_create(
+                feature=gc_feature_obj,
+                platform=platform_obj,
+                defaults={"match_config": match_config, "config_remediation": True},
+            )
+            self.stdout.write(self.style.SUCCESS(f"Compliance Feature {gc_feature_obj} and Rule {gc_rule_obj} created"))
+
+        # --- 12. Enable Golden Config Jobs --- #
+        self.current_step = "Enable Golden Config Jobs"
+        Job.objects.using(db).filter(module_name__startswith="nautobot_golden_config", enabled=False).update(
+            enabled=True
+        )
+        self.stdout.write(self.style.SUCCESS("Golden Config Jobs enabled"))
+
+        # --- 13. GraphQL Query --- #
+        self.current_step = "GraphQL Query"
+        gql_query_obj, _ = GraphQLQuery.objects.using(db).get_or_create(
+            name="Golden Config Lab Query", defaults={"query": GRAPHQL_QUERY}
+        )
+        self.stdout.write(self.style.SUCCESS(f"GraphQL Query {gql_query_obj} created"))
+
+        # --- 14. Dynamic Group for Golden Config --- #
+        self.current_step = "Dynamic Group for Golden Config"
+        dynamic_group_obj, _ = DynamicGroup.objects.using(db).get_or_create(
+            name="GoldenConfigSetting Lab Settings scope",
+            defaults={
+                "group_type": DynamicGroupTypeChoices.TYPE_DYNAMIC_FILTER,
+                "content_type": ct_device_obj,
+                "filter": {"platform": [PLATFORM_NAME]},
+            },
+        )
+        self.stdout.write(self.style.SUCCESS(f"Dynamic Group {dynamic_group_obj} created"))
+
+        # --- 15. Golden Config settings --- #
+        self.current_step = "Golden Config settings"
+        GoldenConfigSetting.objects.using(db).get_or_create(
+            name="Lab Settings",
+            slug="lab-settings",
+            defaults={
+                "weight": 2000,
+                "dynamic_group": dynamic_group_obj,
+                "backup_repository": git_repo_obj,
+                "intended_repository": git_repo_obj,
+                "jinja_repository": git_repo_obj,
+                "sot_agg_query": gql_query_obj,
+                "backup_path_template": "backups/{{ obj.name }}.cfg",
+                "intended_path_template": "intended/{{ obj.name }}.cfg",
+                "jinja_path_template": "templates/{{ obj.platform.network_driver }}.j2",
+            },
+        )
+        self.stdout.write(self.style.SUCCESS("Lab Golden Config Settings created"))
 
         # --- 16. Driver mappings and framework --- #
-        try:
-            self._configure_network_drivers()
-        except Exception as e:
-            self.stderr.write(str(e))
-            self.stdout.write(self.style.ERROR("Error configuring network driver mappings"))
+        self.current_step = "Driver mappings and framework"
+        self._configure_network_drivers()
 
     def handle(self, *args, **options):
         """Entry point to the management command."""
@@ -376,6 +320,13 @@ class Command(BaseCommand):
         devices = [f"{DEVICE_NAME_PREFIX}{i + 1}" for i in range(options["device_count"])]
         self.stdout.write(f"This command will create {len(devices)} devices in Nautobot.")
 
-        self._deploy_local_lab(db=options["database"], devices=devices)
+        try:
+            with transaction.atomic(using=options["database"]):
+                self._deploy_local_lab(db=options["database"], devices=devices)
+        except Exception as error:
+            raise CommandError(
+                f'The step "{self.current_step}" failed: {type(error).__name__}: {error}. '
+                "No changes were saved to the database."
+            ) from error
 
         self.stdout.write(self.style.SUCCESS(f"Database {options['database']} populated with lab device data!"))

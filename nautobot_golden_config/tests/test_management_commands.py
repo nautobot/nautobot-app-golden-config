@@ -45,6 +45,15 @@ class SetupLocalDevEnvironmentTestCase(TestCase):
         with self.assertRaises(CommandError):
             self._run_command("--device-count=0")
 
+    def test_failed_step_is_reported_and_rolled_back(self):
+        """A failure names the step that failed and leaves no partial lab data behind."""
+        command = "nautobot_golden_config.management.commands.setup_local_dev_environment.Command"
+        with mock.patch(f"{command}._create_git_repository", side_effect=ValueError("boom")):
+            with self.assertRaises(CommandError) as context:
+                self._run_command("--device-count=1")
+        self.assertIn('The step "Git Repository" failed: ValueError: boom', str(context.exception))
+        self.assertFalse(Device.objects.filter(name="srl1").exists())
+
     def test_creates_nokia_lab_objects(self):
         """The command creates the SR Linux devices and the Golden Config objects that point at GitHub."""
         self._run_command("--device-count=2")

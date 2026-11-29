@@ -115,7 +115,18 @@ The startup configurations intentionally differ from the intended configuration 
 
 Because the file is mounted read-only, `save startup` on a lab device fails. Changes made on a device are lost when its container is recreated, which keeps the lab reproducible.
 
-To open the SR Linux CLI of a device, run `docker exec -u root -it srl1 sr_cli`. To test SSH from the Nautobot container, run `invoke cli` followed by `ssh lab@srl1`.
+To open the SR Linux CLI of a device, run `docker exec -u root -it srl1 sr_cli`.
+
+The Nautobot container has no `ssh` client. To test the SSH connection that Golden Config uses, run `invoke cli`, then connect with Netmiko. The example command prints the hostname of the device, but you can change it as needed:
+
+```bash
+python -c "
+import os
+from netmiko import ConnectHandler
+conn = ConnectHandler(device_type='nokia_srl', host='srl1', username=os.environ['NAPALM_USERNAME'], password=os.environ['NAPALM_PASSWORD'])
+print(conn.send_command('info flat system name'))
+"
+```
 
 ## Adding More Devices
 

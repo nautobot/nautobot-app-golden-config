@@ -529,6 +529,39 @@ class ConfigComplianceUIViewSetTestCase(
         self.assertHttpStatus(self.client.post(self._get_url("bulk_delete"), data), 302)
         self.assertEqual(self._get_queryset().count(), initial_count - len(pk_list))
 
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_bulk_delete_form_excludes_objects_without_permission(self):
+        """Check that bulk delete lists and deletes only the compliance records that the user has permission to delete.
+
+        This test overrides the core test of the same name, which posts ConfigCompliance pks. The Golden Config list page
+        posts Device pks.
+        """
+        permitted_device = Device.objects.get(name="Device 1")
+        denied_device = Device.objects.get(name="Device 2")
+        permitted_pks = sorted(
+            str(pk)
+            for pk in models.ConfigCompliance.objects.filter(device=permitted_device).values_list("pk", flat=True)
+        )
+
+        self.add_permissions(
+            "nautobot_golden_config.delete_configcompliance", constraints={"device__name": permitted_device.name}
+        )
+        denied_count = models.ConfigCompliance.objects.filter(device=denied_device).count()
+
+        # Press "Delete Selected" on the list page with both devices selected.
+        response = self.client.post(
+            self._get_url("bulk_delete"), {"pk": [str(permitted_device.pk), str(denied_device.pk)]}
+        )
+        self.assertHttpStatus(response, 200)
+        hidden_pks = re.findall(r'<input type="hidden" name="pk" value="([^"]+)"', response.content.decode())
+        self.assertEqual(sorted(hidden_pks), permitted_pks)
+
+        # Press the confirm button, posting the hidden inputs that the confirmation page rendered.
+        response = self.client.post(self._get_url("bulk_delete"), {"pk": hidden_pks, "confirm": True, "_confirm": True})
+        self.assertHttpStatus(response, 302)
+        self.assertFalse(models.ConfigCompliance.objects.filter(device=permitted_device).exists())
+        self.assertEqual(models.ConfigCompliance.objects.filter(device=denied_device).count(), denied_count)
+
     def test_overview_status_and_context(self):
         """The overview action returns HTTP 200 and populates expected context keys."""
         url = reverse("plugins:nautobot_golden_config:configcompliance_overview")

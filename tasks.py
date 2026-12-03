@@ -61,7 +61,7 @@ namespace = Collection("nautobot_golden_config")
 namespace.configure(
     {
         "nautobot_golden_config": {
-            "nautobot_ver": "3.1.0",
+            "nautobot_ver": "3.2.10",
             "project_name": "nautobot-golden-config",
             "python_ver": "3.13",
             "local": False,

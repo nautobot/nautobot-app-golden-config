@@ -19,6 +19,9 @@
             white-space: pre;
             padding: 11.5px;
         }
+        #id_diff_render .nb-editor-container {
+            max-height: 50vh;
+        }
         .nav-tabs li.disabled a {
             pointer-events: none;
         }
@@ -85,11 +88,6 @@
                             <div class="tab-pane" id="id_diff_tab_content">
                                 <div class="overflow-hidden position-relative" id="id_diff_render"></div>
                             </div>
-                            {% comment %}
-                            Hidden sentinel: makes Nautobot core's js/editor.js load Monaco on page load so the
-                            Diff tab (populated after rendering) can show a diff editor.
-                            {% endcomment %}
-                            <div class="nb-editor-container d-none" data-lang="text"></div>
                         </div>
                     </div>
                 </div>
@@ -101,9 +99,7 @@
 {% block javascript %}
     {{ block.super }}
     <script src="{% static 'js/editor.js' %}"></script>
-    <script src="{% static 'nautobot_golden_config/js/gc_monaco_diff.js' %}"></script>
     <script>
-        let diffEditor = null;
         let renderRequestCount = 0;
 
         // When a device is selected, populate the GraphQL query field with the default query for that device
@@ -304,28 +300,36 @@
                     rendered_config_code_block.innerHTML = sanitize(responseData.intended_config);
 
                     // render the diff
-                    gcDisposeMonacoDiff(diffEditor);
-                    diffEditor = null;
+                    const previousHost = diff_render_div.querySelector(".nb-editor-container");
+                    if (previousHost) {
+                        window.nb.editor.dispose(previousHost);
+                    }
                     diff_render_div.innerHTML = "";
-                    diff_render_div.style.height = "";
                     if (responseData.diff == null) {
                         diff_render_div.innerHTML = "<p>No intended configuration available to diff against. You may need to run the intended configuration job first.</p>";
                     // output a message if no diff
                     } else if (responseData.diff === "") {
                         diff_render_div.innerHTML = "<p>No changes detected.</p>";
                     } else {
-                        diff_render_div.style.height = "50vh";
-                        const editor = await gcRenderMonacoDiff(
-                            diff_render_div,
-                            responseData.prior_intended_config,
-                            responseData.intended_config,
-                            {sideBySide: false},
-                        );
+                        const host = document.createElement("div");
+                        host.className = "nb-editor-container";
+                        host.dataset.mode = "diff";
+                        host.dataset.lang = "text";
+                        host.dataset.original = responseData.prior_intended_config;
+                        host.dataset.modified = responseData.intended_config;
+                        host.dataset.options = JSON.stringify({
+                            renderSideBySide: false,
+                            lineNumbers: "on",
+                            lineDecorationsWidth: 10,
+                            hideUnchangedRegions: {enabled: true},
+                            ignoreTrimWhitespace: false,
+                        });
+                        diff_render_div.appendChild(host);
+                        await window.nb.editor.create(host);
                         if (renderRequest !== renderRequestCount) {
-                            gcDisposeMonacoDiff(editor);
+                            window.nb.editor.dispose(host);
                             return;
                         }
-                        diffEditor = editor;
                     }
 
                     // enable the diff tab

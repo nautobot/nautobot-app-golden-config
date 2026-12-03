@@ -202,10 +202,12 @@ class GoldenConfigComplianceDetailsViewTestCase(TestCase):
         self.assertIn('data-original="hostname old', content)
         self.assertIn('data-modified="hostname new', content)
         self.assertIn("js/editor.js", content)
+        self.assertIn('"renderSideBySide": true', content)
 
     def test_compliance_details_modal_renders_fragment(self):
         content = self._get(modal=True)
         self.assertIn('id="gc-diff-editor"', content)
+        self.assertIn('"renderSideBySide": false', content)
         self.assertNotIn("<html", content)
 
     def test_compliance_details_missing_config(self):

@@ -1,0 +1,1 @@
+Fixed the Config Compliance bulk delete confirmation page, which listed compliance records that the user cannot delete. Confirming the deletion then did not remove any of the selected records.

@@ -1,4 +1,4 @@
-"""Test the migration that moves Config Plans off the retired approval statuses."""
+"""Test the migration that adds the approval workflow setting and moves Config Plans off the retired approval statuses."""
 
 from django_test_migrations.contrib.unittest_case import MigratorTestCase
 
@@ -6,8 +6,8 @@ from django_test_migrations.contrib.unittest_case import MigratorTestCase
 class ConfigPlanNotDeployedStatusMigrationTestCase(MigratorTestCase):
     """Config Plans on `Approved` and `Not Approved` move to `Not Deployed`, other statuses are kept."""
 
-    migrate_from = ("nautobot_golden_config", "0032_goldenconfigsetting_config_plan_approval_workflow")
-    migrate_to = ("nautobot_golden_config", "0033_configplan_not_deployed_status")
+    migrate_from = ("nautobot_golden_config", "0031_alter_configplan_change_control_url")
+    migrate_to = ("nautobot_golden_config", "0032_goldenconfigsetting_config_plan_approval_workflow")
 
     def prepare(self):
         """Create Config Plans using the retired and the deployment statuses."""

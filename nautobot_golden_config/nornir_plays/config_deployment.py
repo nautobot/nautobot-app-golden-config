@@ -23,7 +23,7 @@ from nautobot_golden_config.utilities.config_plan import get_unapproved_config_p
 from nautobot_golden_config.utilities.config_postprocessing import get_config_postprocessing
 from nautobot_golden_config.utilities.constant import ENABLE_POSTPROCESSING
 from nautobot_golden_config.utilities.db_management import close_threaded_db_connections
-from nautobot_golden_config.utilities.helper import dispatch_params
+from nautobot_golden_config.utilities.helper import dispatch_params, get_error_message
 
 InventoryPluginRegister.register("nautobot-inventory", NautobotORMInventory)
 
@@ -108,9 +108,7 @@ def config_deployment(job):
         )
         if len(unapproved_plans) > MAX_UNAPPROVED_PLANS_LISTED:
             plan_details += ", and more"
-        error_msg = (
-            f"`E3025:` Cannot deploy configuration(s). One or more config plans are not approved: {plan_details}."
-        )
+        error_msg = get_error_message("E3025", plan_details=plan_details)
         logger.error(error_msg)
         raise ConfigPlanNotApproved(error_msg)
     device_qs = Device.objects.filter(config_plan__in=config_plan_qs).distinct()

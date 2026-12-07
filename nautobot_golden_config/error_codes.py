@@ -11,6 +11,12 @@ ERROR_CODES = {
         error_message="Un-Registered Error Code used.",
         recommendation="Add the error code to the `error_codes.py` file.",
     ),
+    "E3025": ErrorCode(
+        troubleshooting="The message lists the devices of the plans that are not approved, up to ten, with the state of the approval workflow, or `No workflow`. For a `Pending` workflow, approvers still need to approve it from the Approver Dashboard. For a `Denied` or `Canceled` workflow, or a plan with no workflow, the plan must be deleted and generated again.",
+        description="The Deploy Config Plans job does not deploy any configuration when a config plan in the batch is not approved, and the job fails. A plan is approved only when its Approval Workflow is `Approved`. A plan without an Approval Workflow cannot be deployed.",
+        error_message="Cannot deploy configuration(s). One or more config plans are not approved: {plan_details}.",
+        recommendation="Remove the unapproved plans from the deployment, or get them approved, and run the job again. See [Approving Config Plans](../../user/app_feature_config_plans.md#approving-config-plans).",
+    ),
     "E3032": ErrorCode(
         troubleshooting="Check the YAML file for the `platform_slug` or `platform_network_driver` key. If it is not unique, then you need to use the `platform_name` key instead.",
         description="Syncing Golden Config properties using Datasource feature, but using non-unique key..",

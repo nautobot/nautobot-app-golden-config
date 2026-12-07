@@ -6,13 +6,11 @@ import re
 import uuid
 from unittest import mock, skip
 
-import nautobot
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.test import RequestFactory, override_settings
 from django.urls import reverse
-from lxml import html
 from nautobot.apps.models import RestrictedQuerySet
 from nautobot.apps.testing import TestCase, ViewTestCases
 from nautobot.core.utils import lookup
@@ -161,18 +159,6 @@ class GoldenConfigListViewTestCase(TestCase):
         cls.gc_dynamic_group.validated_save()
         models.GoldenConfig.objects.create(device=Device.objects.first())
 
-    def _get_golden_config_table_header(self):
-        response = self.client.get(f"{self._url}")
-        html_parsed = html.fromstring(response.content.decode())
-        golden_config_table = html_parsed.find_class("table")[0]
-        return golden_config_table.find("thead")
-
-    @property
-    def _text_table_headers(self):
-        if nautobot.__version__ >= "2.3.0":
-            return ["Device", "Backup Status", "Intended Status", "Compliance Status", "Dynamic Groups", "Actions"]
-        return ["Device", "Backup Status", "Intended Status", "Compliance Status", "Actions"]
-
     @property
     def _url(self):
         return reverse("plugins:nautobot_golden_config:goldenconfig_list")
@@ -180,40 +166,6 @@ class GoldenConfigListViewTestCase(TestCase):
     def test_page_ok(self):
         response = self.client.get(f"{self._url}")
         self.assertEqual(response.status_code, 200)
-
-    # TODO: 3.0.0 Followup on whether these tests are required in Nautobot 3.0.0
-    # def test_headers_in_table(self):
-    #     table_header = self._get_golden_config_table_header()
-    #     headers = table_header.iterdescendants("th")
-    #     checkbox_header = next(headers)
-    #     checkbox_element = checkbox_header.find("input")
-    #     self.assertEqual(checkbox_element.type, "checkbox")
-    #     text_headers = [header.text_content() for header in headers]
-    #     self.assertEqual(text_headers, self._text_table_headers)
-
-    # def test_device_relationship_not_included_in_golden_config_table(self):
-    #     # Create a RelationshipAssociation to Device Model to setup test case
-    #     device_content_type = ContentType.objects.get_for_model(Device)
-    #     platform_content_type = ContentType.objects.get(app_label="dcim", model="platform")
-    #     device = Device.objects.first()
-    #     relationship = Relationship.objects.create(
-    #         label="test platform to dev",
-    #         type="one-to-many",
-    #         source_type_id=platform_content_type.id,
-    #         destination_type_id=device_content_type.id,
-    #     )
-    #     RelationshipAssociation.objects.create(
-    #         source_type_id=platform_content_type.id,
-    #         source_id=device.platform.id,
-    #         destination_type_id=device_content_type.id,
-    #         destination_id=device.id,
-    #         relationship_id=relationship.id,
-    #     )
-    #     table_header = self._get_golden_config_table_header()
-    #     # xpath expression excludes the pk checkbox column (i.e. the first column)
-    #     text_headers = [header.text_content() for header in table_header.xpath("tr/th[position()>1]")]
-    #     # This will fail if the Relationships to Device objects showed up in the Golden Config table
-    #     self.assertEqual(text_headers, self._text_table_headers)
 
     @skip("TODO: 2.0 Figure out how do csv tests.")
     def test_csv_export(self):
@@ -569,6 +521,39 @@ class ConfigComplianceUIViewSetTestCase(
         # Try POST with model-level permission
         self.assertHttpStatus(self.client.post(self._get_url("bulk_delete"), data), 302)
         self.assertEqual(self._get_queryset().count(), initial_count - len(pk_list))
+
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_bulk_delete_form_excludes_objects_without_permission(self):
+        """Check that bulk delete lists and deletes only the compliance records that the user has permission to delete.
+
+        This test overrides the core test of the same name, which posts ConfigCompliance pks. The Golden Config list page
+        posts Device pks.
+        """
+        permitted_device = Device.objects.get(name="Device 1")
+        denied_device = Device.objects.get(name="Device 2")
+        permitted_pks = sorted(
+            str(pk)
+            for pk in models.ConfigCompliance.objects.filter(device=permitted_device).values_list("pk", flat=True)
+        )
+
+        self.add_permissions(
+            "nautobot_golden_config.delete_configcompliance", constraints={"device__name": permitted_device.name}
+        )
+        denied_count = models.ConfigCompliance.objects.filter(device=denied_device).count()
+
+        # Press "Delete Selected" on the list page with both devices selected.
+        response = self.client.post(
+            self._get_url("bulk_delete"), {"pk": [str(permitted_device.pk), str(denied_device.pk)]}
+        )
+        self.assertHttpStatus(response, 200)
+        hidden_pks = re.findall(r'<input type="hidden" name="pk" value="([^"]+)"', response.content.decode())
+        self.assertEqual(sorted(hidden_pks), permitted_pks)
+
+        # Press the confirm button, posting the hidden inputs that the confirmation page rendered.
+        response = self.client.post(self._get_url("bulk_delete"), {"pk": hidden_pks, "confirm": True, "_confirm": True})
+        self.assertHttpStatus(response, 302)
+        self.assertFalse(models.ConfigCompliance.objects.filter(device=permitted_device).exists())
+        self.assertEqual(models.ConfigCompliance.objects.filter(device=denied_device).count(), denied_count)
 
     def test_overview_status_and_context(self):
         """The overview action returns HTTP 200 and populates expected context keys."""

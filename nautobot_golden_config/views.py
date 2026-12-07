@@ -372,6 +372,8 @@ class ConfigComplianceUIViewSet(  # pylint: disable=abstract-method
     def perform_bulk_destroy(self, request, **kwargs):
         """Overwrite perform_bulk_destroy to handle special use case in which the UI shows devices but want to delete ConfigCompliance objects."""
         model = self.queryset.model
+        # `alter_queryset()` runs only after this method returns, so `self.queryset` is not restricted here yet.
+        deletable_queryset = self.queryset.restrict(request.user, "delete")
         # Are we deleting *all* objects in the queryset or just a selected subset?
         if request.POST.get("_all"):
             filter_params = self.get_filter_params(request)
@@ -382,11 +384,13 @@ class ConfigComplianceUIViewSet(  # pylint: disable=abstract-method
             else:
                 compliance_objects = self.filterset_class(filter_params, model.objects.only("pk")).qs
             # When selecting *all* the resulting request args are ConfigCompliance object PKs
-            self.pk_list = [item[0] for item in self.queryset.filter(pk__in=compliance_objects).values_list("id")]
+            self.pk_list = [item[0] for item in deletable_queryset.filter(pk__in=compliance_objects).values_list("id")]
         elif "_confirm" not in request.POST:
             # When it is not being confirmed, the pk's are the device objects.
             device_objects = request.POST.getlist("pk")
-            self.pk_list = [item[0] for item in self.queryset.filter(device__pk__in=device_objects).values_list("id")]
+            self.pk_list = [
+                item[0] for item in deletable_queryset.filter(device__pk__in=device_objects).values_list("id")
+            ]
         else:
             self.pk_list = request.POST.getlist("pk")
 
@@ -398,7 +402,7 @@ class ConfigComplianceUIViewSet(  # pylint: disable=abstract-method
                 return self.form_valid(form)
             return self.form_invalid(form)
 
-        table = self.table_delete_class(self.queryset.filter(pk__in=self.pk_list), orderable=False)
+        table = self.table_delete_class(deletable_queryset.filter(pk__in=self.pk_list), orderable=False)
 
         if not table.rows:
             messages.warning(

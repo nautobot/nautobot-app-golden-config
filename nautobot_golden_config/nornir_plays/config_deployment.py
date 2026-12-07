@@ -17,14 +17,17 @@ from nornir.core.task import Result, Task
 from nornir_nautobot.exceptions import NornirNautobotException
 from nornir_nautobot.plugins.tasks.dispatcher import dispatcher
 
-from nautobot_golden_config.exceptions import ConfigPlanDeploymentFailure
+from nautobot_golden_config.exceptions import ConfigPlanDeploymentFailure, ConfigPlanNotApproved
 from nautobot_golden_config.nornir_plays.processor import ProcessGoldenConfig
+from nautobot_golden_config.utilities.config_plan import get_unapproved_config_plans
 from nautobot_golden_config.utilities.config_postprocessing import get_config_postprocessing
-from nautobot_golden_config.utilities.constant import DEFAULT_DEPLOY_STATUS, ENABLE_POSTPROCESSING
+from nautobot_golden_config.utilities.constant import ENABLE_POSTPROCESSING
 from nautobot_golden_config.utilities.db_management import close_threaded_db_connections
-from nautobot_golden_config.utilities.helper import dispatch_params
+from nautobot_golden_config.utilities.helper import dispatch_params, get_error_message
 
 InventoryPluginRegister.register("nautobot-inventory", NautobotORMInventory)
+
+MAX_UNAPPROVED_PLANS_LISTED = 10
 
 
 @close_threaded_db_connections
@@ -89,14 +92,25 @@ def config_deployment(job):
 
     logger.debug("Starting config deployment")
     config_plan_qs = job.data["config_plan"]
-    if config_plan_qs.filter(status__name=DEFAULT_DEPLOY_STATUS).exists():
-        error_msg = "`E3025:` Cannot deploy configuration(s). One or more config plans are not approved."
-        logger.error(error_msg)
-        raise NornirNautobotException(error_msg)
     if config_plan_qs.filter(status__name="Completed").exists():
         error_msg = "`E3026:` Cannot deploy configuration(s). One or more config plans are already completed."
         logger.error(error_msg)
         raise NornirNautobotException(error_msg)
+    unapproved_plans = list(
+        get_unapproved_config_plans(config_plan_qs)
+        .select_related("device")
+        .prefetch_related("associated_approval_workflows")[: MAX_UNAPPROVED_PLANS_LISTED + 1]
+    )
+    if unapproved_plans:
+        plan_details = ", ".join(
+            f"{plan.device} ({plan.approval_workflow.current_state if plan.approval_workflow else 'No workflow'})"
+            for plan in unapproved_plans[:MAX_UNAPPROVED_PLANS_LISTED]
+        )
+        if len(unapproved_plans) > MAX_UNAPPROVED_PLANS_LISTED:
+            plan_details += ", and more"
+        error_msg = get_error_message("E3025", plan_details=plan_details)
+        logger.error(error_msg)
+        raise ConfigPlanNotApproved(error_msg)
     device_qs = Device.objects.filter(config_plan__in=config_plan_qs).distinct()
     User = get_user_model()  # pylint: disable=invalid-name
     job.request.user = User.objects.get(id=job.celery_kwargs["nautobot_job_user_id"])

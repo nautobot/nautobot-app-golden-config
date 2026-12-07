@@ -1,0 +1,1 @@
+Changed the Config Plan `Status` to track deployment only, with the new `Not Deployed` status as the default for `default_deploy_status`. Existing Config Plans on the `Approved` and `Not Approved` statuses are moved to `Not Deployed` and have no Approval Workflow, so they cannot be deployed. A custom `default_deploy_status` of `Approved` or `Not Approved` must be updated.

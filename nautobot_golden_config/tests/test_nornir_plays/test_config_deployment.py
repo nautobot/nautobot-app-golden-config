@@ -6,13 +6,13 @@ from django.contrib.auth import get_user_model
 from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import Device
 from nautobot.extras.models import JobResult, Status
+from nautobot_plugin_nornir.logger import NornirLogger
 
 from nautobot_golden_config.exceptions import ConfigPlanDeploymentFailure
 from nautobot_golden_config.models import ConfigPlan
 from nautobot_golden_config.nornir_plays.config_deployment import config_deployment, run_deployment
 from nautobot_golden_config.tests.conftest import create_device
 from nautobot_golden_config.utilities.helper import get_device_to_settings_map
-from nautobot_golden_config.utilities.logger import NornirLogger
 
 
 class ConfigDeploymentTest(TestCase):

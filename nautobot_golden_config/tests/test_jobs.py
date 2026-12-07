@@ -853,7 +853,6 @@ class GCRepoPushEmptyCommitTestCase(unittest.TestCase):
 
 @patch("nautobot_golden_config.nornir_plays.config_backup.run_backup", MagicMock(return_value="foo"))
 @patch.object(jobs, "ensure_git_repository", MagicMock(return_value=True))
-@patch("nautobot_golden_config.utilities.constant.ENABLE_BACKUP", True)
 class GCJobDebugLoggingTestCase(TransactionTestCase):
     """Test debug log messages are only recorded when the `debug` job input is enabled."""
 
@@ -872,7 +871,7 @@ class GCJobDebugLoggingTestCase(TransactionTestCase):
                 job_result = create_job_result_and_run_job(
                     module="nautobot_golden_config.jobs",
                     name="BackupJob",
-                    device=device_pks(Device.objects.filter(name=self.device.name)),
+                    device=_pks(Device.objects.filter(name=self.device.name)),
                     debug=debug,
                 )
                 debug_entries = JobLogEntry.objects.filter(job_result=job_result, log_level="debug")
@@ -883,7 +882,7 @@ class GCJobDebugLoggingTestCase(TransactionTestCase):
         create_job_result_and_run_job(
             module="nautobot_golden_config.jobs",
             name="BackupJob",
-            device=device_pks(Device.objects.filter(name=self.device.name)),
+            device=_pks(Device.objects.filter(name=self.device.name)),
             debug=False,
         )
         job_result = create_job_result_and_run_job(
@@ -892,18 +891,18 @@ class GCJobDebugLoggingTestCase(TransactionTestCase):
         self.assertTrue(JobLogEntry.objects.filter(job_result=job_result, log_level="debug").exists())
 
 
-class GCReposSwallowedExceptionTestCase(unittest.TestCase):
-    """Test gc_repos() logs unexpected exceptions it does not re-raise (issue #1128)."""
+class GCJobHelperSwallowedExceptionTestCase(unittest.TestCase):
+    """Test gc_job_helper() logs unexpected exceptions it does not re-raise (issue #1128)."""
 
     def _run(self, error, **kwargs):
-        """Run a gc_repos wrapped function that raises `error` and return the mock job."""
+        """Run a gc_job_helper wrapped function that raises `error` and return the mock job."""
         job = MagicMock()
 
-        @jobs.gc_repos
+        @jobs.gc_job_helper
         def run(self, *args, **kwargs):  # pylint: disable=unused-argument
             raise error
 
-        with patch.object(jobs, "gc_repo_prep", return_value={}), patch.object(jobs, "gc_repo_push") as push:
+        with patch.object(jobs, "get_refreshed_repos", return_value=[]), patch.object(jobs, "gc_repo_push") as push:
             run(job, **kwargs)
         push.assert_called_once()
         return job
@@ -924,18 +923,18 @@ class GCReposSwallowedExceptionTestCase(unittest.TestCase):
         with self.assertRaises(jobs.NornirNautobotException):
             self._run(RuntimeError("time limit"), fail_job_on_task_failure=True)
 
-    def test_run_all_jobs_log_unexpected_exception(self):
-        """The run-all jobs log an unexpected exception when it is not re-raised."""
-        for job_class in (jobs.AllGoldenConfig, jobs.AllDevicesGoldenConfig):
-            with self.subTest(job_class=job_class.__name__):
-                job = MagicMock()
-                with (
-                    patch.object(jobs, "gc_repo_prep", return_value={}),
-                    patch.object(jobs, "gc_repo_push"),
-                    patch.object(jobs, "config_intended", side_effect=RuntimeError("time limit")),
-                    patch.object(jobs, "config_backup"),
-                    patch.object(jobs, "config_compliance"),
-                ):
-                    job_class.run(job, fail_job_on_task_failure=False)
-                job.logger.error.assert_called_once()
-                self.assertIn("E3001", job.logger.error.call_args.args[0])
+    def test_run_all_plays_logs_unexpected_exception(self):
+        """The run-all jobs log an unexpected exception from a play and continue with the remaining plays."""
+        job = MagicMock()
+        job._get_filtered_queryset.return_value = (MagicMock(), MagicMock())  # pylint: disable=protected-access
+        with (
+            patch.object(jobs, "config_intended", side_effect=RuntimeError("time limit"), __name__="config_intended"),
+            patch.object(jobs, "config_backup", __name__="config_backup") as backup,
+            patch.object(jobs, "config_compliance", __name__="config_compliance") as compliance,
+        ):
+            # pylint: disable-next=protected-access
+            jobs.GoldenConfigJobMixin._run_all_plays(job, {"fail_job_on_task_failure": False})
+        logged = [call.args[0] for call in job.logger.error.call_args_list]
+        self.assertTrue(any("E3001" in message and "time limit" in message for message in logged))
+        backup.assert_called_once_with(job)
+        compliance.assert_called_once_with(job)

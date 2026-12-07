@@ -472,7 +472,7 @@ class ConfigComplianceUIViewSetTestCase(
     # Copied from https://github.com/nautobot/nautobot/blob/3dbd4248f9dcbab69767a357a635490a28a24e0b/nautobot/core/testing/views.py
     # Golden config uses an older version of the bulk delete views that does not support tests introduced in 2.3.11
     @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
-    def test_bulk_delete_objects_with_constrained_permission(self):
+    def test_bulk_delete_objects_with_constrained_permission(self):  # pylint: disable=arguments-differ
         pk_list = self.get_deletable_object_pks()
         initial_count = self._get_queryset().count()
         data = {

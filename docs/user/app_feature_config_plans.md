@@ -26,7 +26,7 @@ You can view a plan by navigating to **Golden Config -> Config Plans** and choos
 - **Change Control ID** (Optional): A text field that be used for grouping and filtering plans.
 - **Change Control URL** (Optional): A URL field that can be used to link to an external system tracking change controls.
 - **Job Result**: The Job that generated the plan(s).
-- **Status**: The status of the plan, which tracks the plan itself, for example while it is deployed. It is independent of the approval state.
+- **Status**: The deployment status of the plan (`Not Deployed`, `In Progress`, `Completed` or `Failed`). It is independent of the approval state.
 - **Approval State**: The state of the plan's Approval Workflow (`Pending`, `Approved`, `Denied` or `Canceled`). See [Approving Config Plans](#approving-config-plans).
 
 ![Config Plan View](../images/ss1_config_plan-view_light.png#only-light){ .on-glb }
@@ -87,14 +87,14 @@ A Config Plan can only be deployed once its Nautobot [Approval Workflow](https:/
 
 Each plan generated for a device whose Golden Config Setting selects a **Config Plan Approval Workflow** starts its own workflow, so plans for 50 devices create 50 workflows. The **Generate Config Plans** job does not create any plan if a device in scope has no workflow selected. See [E3036](../admin/troubleshooting/E3036.md).
 
-The approval state is shown on the plan, and the workflow never changes its **Status**, which keeps tracking the plan itself, such as `In Progress`, `Completed` or `Failed` during deployment.
+The approval state is shown on the plan, and the workflow never changes its **Status**, which tracks the deployment of the plan: `Not Deployed` when it is generated, `In Progress` while it is deploying, then `Completed` or `Failed`. A `Failed` plan can be deployed again, a `Completed` plan cannot.
 
 A denied or canceled workflow is final. Delete the plan and generate it again once the cause has been corrected.
 
 The **Deploy Config Plans** job fails without deploying anything if the workflow of any plan in the batch is not `Approved`. See [E3025](../admin/troubleshooting/E3025.md).
 
 !!! warning
-    Config Plans generated before a workflow was required have none, so they cannot be deployed. Delete them and generate them again once the Golden Config Setting selects a workflow.
+    Config Plans generated before a workflow was required have none, so they cannot be deployed, even if they were approved by their status. The upgrade moves plans on the `Approved` and `Not Approved` statuses to `Not Deployed`. Delete them and generate them again once the Golden Config Setting selects a workflow.
 
 ### Setting Up an Approval Workflow
 

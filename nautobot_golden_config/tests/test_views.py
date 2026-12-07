@@ -248,8 +248,8 @@ class ConfigPlanTestCase(
         job_result2 = create_job_result()
         job_result3 = create_job_result()
 
-        not_approved_status = Status.objects.get(name="Not Approved")
-        approved_status = Status.objects.get(name="Approved")
+        not_deployed_status = Status.objects.get(name="Not Deployed")
+        in_progress_status = Status.objects.get(name="In Progress")
 
         plan1 = models.ConfigPlan.objects.create(
             device=device1,
@@ -257,7 +257,7 @@ class ConfigPlanTestCase(
             config_set="Test Config Set 1",
             change_control_id="Test Change Control ID 1",
             change_control_url="https://1.example.com/",
-            status=not_approved_status,
+            status=not_deployed_status,
             plan_result_id=job_result1.id,
         )
         plan1.feature.add(rule1.feature)
@@ -268,7 +268,7 @@ class ConfigPlanTestCase(
             config_set="Test Config Set 2",
             change_control_id="Test Change Control ID 2",
             change_control_url="https://2.example.com/",
-            status=not_approved_status,
+            status=not_deployed_status,
             plan_result_id=job_result2.id,
         )
         plan2.feature.add(rule2.feature)
@@ -279,7 +279,7 @@ class ConfigPlanTestCase(
             config_set="Test Config Set 3",
             change_control_id="Test Change Control ID 3",
             change_control_url="https://3.example.com/",
-            status=not_approved_status,
+            status=not_deployed_status,
             plan_result_id=job_result3.id,
         )
         plan3.feature.set([rule3.feature, rule4.feature])
@@ -289,7 +289,7 @@ class ConfigPlanTestCase(
         cls.form_data = {
             "change_control_id": "Test Change Control ID 4",
             "change_control_url": "https://example.com/?" + "x" * 1000,
-            "status": approved_status.pk,
+            "status": in_progress_status.pk,
         }
         PLUGIN_CFG["postprocessing_subscribed"] = ["whatever"]
 

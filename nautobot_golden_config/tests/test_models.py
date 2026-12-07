@@ -594,7 +594,7 @@ class ConfigPlanModelTestCase(TestCase):
         cls.device = create_device()
         cls.rule = create_feature_rule_json(cls.device)
         cls.feature = cls.rule.feature
-        cls.status = Status.objects.get(name="Not Approved")
+        cls.status = Status.objects.get(name="Not Deployed")
         cls.job_result = create_job_result()
 
     def test_create_config_plan_intended(self):
@@ -903,7 +903,7 @@ class ConfigPlanApprovalWorkflowTestCase(TestCase):
         cls.job_result = create_job_result()
         cls.approver = get_user_model().objects.create(username="approver")
         cls.approvers.user_set.add(cls.approver)
-        cls.not_approved = Status.objects.get(name="Not Approved")
+        cls.not_deployed = Status.objects.get(name="Not Deployed")
 
     def _create_plan(self, **kwargs):
         plan = ConfigPlan(
@@ -911,7 +911,7 @@ class ConfigPlanApprovalWorkflowTestCase(TestCase):
             plan_type="manual",
             config_set="hostname test",
             plan_result=self.job_result,
-            status=self.not_approved,
+            status=self.not_deployed,
             **kwargs,
         )
         plan.validated_save()
@@ -941,22 +941,14 @@ class ConfigPlanApprovalWorkflowTestCase(TestCase):
                 plan = self._create_plan()
                 self._respond(plan, state)
                 self.assertEqual(plan.approval_workflow.current_state, state)
-                self.assertEqual(plan.status, self.not_approved)
+                self.assertEqual(plan.status, self.not_deployed)
 
     def test_canceling_the_workflow_does_not_change_the_status(self):
         plan = self._create_plan()
         plan.approval_workflow.cancel(user=self.approver)
         plan.refresh_from_db()
         self.assertEqual(plan.approval_workflow.current_state, ApprovalWorkflowStateChoices.CANCELED)
-        self.assertEqual(plan.status, self.not_approved)
-
-    def test_status_can_be_edited_while_a_workflow_exists(self):
-        plan = self._create_plan()
-        plan.status = Status.objects.get(name="Approved")
-        plan.validated_save()
-        plan.refresh_from_db()
-        self.assertEqual(plan.status.name, "Approved")
-        self.assertEqual(plan.approval_workflow.current_state, ApprovalWorkflowStateChoices.PENDING)
+        self.assertEqual(plan.status, self.not_deployed)
 
     def test_definition_without_stages_blocks_plan_creation(self):
         empty_definition = ApprovalWorkflowDefinition.objects.create(

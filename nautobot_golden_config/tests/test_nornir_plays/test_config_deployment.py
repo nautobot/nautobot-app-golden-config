@@ -107,7 +107,7 @@ class ConfigDeploymentApprovalGateTest(TestCase):
         cls.plan_result = JobResult.objects.create(name="Test Plan Result", status=Status.objects.get(name="Completed"))
         cls.user, _ = get_user_model().objects.get_or_create(username="testuser")
 
-    def _create_plan(self, plan_type="manual", status_name="Not Approved"):
+    def _create_plan(self, plan_type="manual", status_name="Not Deployed"):
         return ConfigPlan.objects.create(
             plan_type=plan_type,
             device=self.device,
@@ -161,13 +161,6 @@ class ConfigDeploymentApprovalGateTest(TestCase):
         mock_nornir.assert_not_called()
 
     @patch("nautobot_golden_config.nornir_plays.config_deployment.InitNornir")
-    def test_workflow_state_wins_over_an_approved_status(self, mock_nornir):
-        plan = self._create_plan(status_name="Approved")
-        with self.assertRaises(ConfigPlanNotApproved):
-            config_deployment(self._build_job(plan))
-        mock_nornir.assert_not_called()
-
-    @patch("nautobot_golden_config.nornir_plays.config_deployment.InitNornir")
     def test_one_unapproved_plan_stops_the_whole_batch(self, mock_nornir):
         approved_plan = self._create_plan(plan_type="manual")
         pending_plan = self._create_plan(plan_type="missing")
@@ -179,7 +172,7 @@ class ConfigDeploymentApprovalGateTest(TestCase):
     @patch("nautobot_golden_config.nornir_plays.config_deployment.InitNornir")
     def test_plan_without_workflow_is_not_deployed(self, mock_nornir):
         self._disable_approval_workflow()
-        plan = self._create_plan(status_name="Approved")
+        plan = self._create_plan()
         self.assertIsNone(plan.approval_workflow)
         with self.assertRaisesMessage(ConfigPlanNotApproved, "No workflow"):
             config_deployment(self._build_job(plan))

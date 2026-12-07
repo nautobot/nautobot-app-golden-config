@@ -57,7 +57,7 @@ PLUGINS_CONFIG = {
             "trim_blocks": True,
             "lstrip_blocks": False,
         },
-        # "default_deploy_status": "Not Approved",
+        # "default_deploy_status": "Not Deployed",
         # "get_custom_compliance": "my.custom_compliance.func"
     },
 }
@@ -95,7 +95,7 @@ The app behavior can be controlled with the following list of settings:
 | enable_plan               | True                          | True    | A boolean to represent whether or not to allow the config plan job to run.                                                                                                 |
 | enable_deploy             | True                          | True    | A boolean to represent whether or not to be able to deploy configs to network devices.                                                                                     |
 | enable_postprocessing     | True                          | False    | A boolean to represent whether or not to generate intended configurations to push, with extra processing such as secrets rendering.                                       |
-| default_deploy_status     | "Not Approved"                | "Not Approved" | A string that will be the name of the status you want as the default when create new config plans, you MUST create the status yourself before starting the app.     |
+| default_deploy_status     | "Not Deployed"                | "Not Deployed" | A string that will be the name of the status you want as the default when create new config plans, you MUST create the status yourself before starting the app. The `Approved` and `Not Approved` statuses are no longer available for config plans, so change this setting if it names one of them.     |
 | postprocessing_callables  | ['mypackage.myfunction']      | []      | A list of function paths, in dotted format, that are appended to the available methods for post-processing the intended configuration, for instance, the `render_secrets`. |
 | postprocessing_subscribed | ['mypackage.myfunction']      | []      | A list of function paths, that should exist as postprocessing_callables, that defines the order of application of during the post-processing process.                      |
 | sot_agg_transposer        | "mypkg.transposer"            | None    | A string representation of a function that can post-process the graphQL data.                                                                                              |

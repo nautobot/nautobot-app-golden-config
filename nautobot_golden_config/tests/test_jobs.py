@@ -3,13 +3,14 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
+from django.contrib.contenttypes.models import ContentType
 from nautobot.apps.choices import ApprovalWorkflowStateChoices, JobResultStatusChoices
 from nautobot.apps.testing import TransactionTestCase, create_job_result_and_run_job
 from nautobot.dcim.models import Device
-from nautobot.extras.models import JobLogEntry, JobResult, Status
+from nautobot.extras.models import ApprovalWorkflowDefinition, JobLogEntry, JobResult, Status
 
 from nautobot_golden_config import jobs
-from nautobot_golden_config.models import ConfigPlan
+from nautobot_golden_config.models import ConfigPlan, GoldenConfigSetting
 from nautobot_golden_config.tests.conftest import (
     create_device,
     create_orphan_device,
@@ -721,7 +722,7 @@ class DeployConfigPlansApprovalTestCase(TransactionTestCase):
             device=device,
             config_set="hostname test",
             plan_result=plan_result,
-            status=Status.objects.get(name="Not Approved"),
+            status=Status.objects.get(name="Not Deployed"),
         )
 
         job_result = create_job_result_and_run_job(
@@ -758,6 +759,20 @@ class GenerateConfigPlansApprovalTestCase(TransactionTestCase):
 
         self.assertEqual(job_result.status, JobResultStatusChoices.STATUS_FAILURE)
         self.assertTrue(JobLogEntry.objects.filter(job_result=job_result, message__contains="E3036").exists())
+        self.assertFalse(ConfigPlan.objects.exists())
+
+    def test_generation_is_blocked_when_the_definition_has_no_stages(self):
+        device = create_device()
+        setting, _, _ = enable_config_plan_approval()
+        empty_definition = ApprovalWorkflowDefinition.objects.create(
+            name="No stages", model_content_type=ContentType.objects.get_for_model(ConfigPlan), weight=200
+        )
+        GoldenConfigSetting.objects.filter(pk=setting.pk).update(config_plan_approval_workflow=empty_definition)
+
+        job_result = self._generate_manual_plans(device)
+
+        self.assertEqual(job_result.status, JobResultStatusChoices.STATUS_FAILURE)
+        self.assertTrue(JobLogEntry.objects.filter(job_result=job_result, message__contains="E3035").exists())
         self.assertFalse(ConfigPlan.objects.exists())
 
     def test_generation_starts_a_workflow_for_each_plan(self):

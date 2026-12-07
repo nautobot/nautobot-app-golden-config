@@ -34,17 +34,26 @@ class GenerateTestDataCommandTestCase(TestCase):
             for plan in ConfigPlan.objects.filter(change_control_id__startswith=SAMPLE_PLAN_PREFIX)
         }
 
-    def test_creates_a_sample_plan_in_each_approval_state(self):
+    def test_creates_a_sample_plan_in_each_approval_state_and_deployment_status(self):
         self._generate()
 
-        approval_states = {label: plan.approval_workflow.current_state for label, plan in self._sample_plans().items()}
-        self.assertEqual(approval_states, {"pending": "Pending", "denied": "Denied", "approved": "Approved"})
-
-    def test_every_generated_plan_has_an_approval_workflow(self):
-        self._generate()
-
-        self.assertTrue(ConfigPlan.objects.exists())
         self.assertFalse(ConfigPlan.objects.filter(associated_approval_workflows__isnull=True).exists())
+        approval_states = {label: plan.approval_workflow.current_state for label, plan in self._sample_plans().items()}
+        self.assertEqual(
+            approval_states,
+            {
+                "pending": "Pending",
+                "denied": "Denied",
+                "approved": "Approved",
+                "failed": "Approved",
+                "completed": "Approved",
+            },
+        )
+
+        statuses = {label: plan.status.name for label, plan in self._sample_plans().items()}
+        self.assertEqual(statuses["approved"], "Not Deployed")
+        self.assertEqual(statuses["failed"], "Failed")
+        self.assertEqual(statuses["completed"], "Completed")
 
     def test_setting_selects_the_approval_workflow(self):
         self._generate()
@@ -59,6 +68,6 @@ class GenerateTestDataCommandTestCase(TestCase):
         self._generate(flush=True)
 
         self.assertEqual(ApprovalWorkflowDefinition.objects.filter(name__startswith="Golden Config Test").count(), 1)
-        self.assertEqual(len(self._sample_plans()), 3)
+        self.assertEqual(len(self._sample_plans()), 5)
         self.assertEqual(Group.objects.filter(name="Golden Config Test Approvers").count(), 1)
         self.assertEqual(get_user_model().objects.filter(username="gc-test-approver").count(), 1)

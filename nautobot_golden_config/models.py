@@ -577,7 +577,12 @@ class GoldenConfigSettingManager(BaseManager.from_queryset(RestrictedQuerySet)):
             raise ValueError("The device argument must be a Device instance.")
         dynamic_group = device.dynamic_groups.exclude(golden_config_setting__isnull=True)
         if dynamic_group.exists():
-            return dynamic_group.order_by("-golden_config_setting__weight").first().golden_config_setting
+            return (
+                dynamic_group.select_related("golden_config_setting__config_plan_approval_workflow")
+                .order_by("-golden_config_setting__weight")
+                .first()
+                .golden_config_setting
+            )
         return None
 
 
@@ -970,12 +975,6 @@ class ConfigPlan(ApprovableModelMixin, PrimaryModel):  # pylint: disable=too-man
         Raises:
             ValidationError: If the selected definition has no stages.
         """
-        pending_workflow = self.associated_approval_workflows.filter(
-            current_state=ApprovalWorkflowStateChoices.PENDING
-        ).first()
-        if pending_workflow:
-            return pending_workflow
-
         setting = GoldenConfigSetting.objects.get_for_device(self.device)
         definition = setting.config_plan_approval_workflow if setting else None
         if definition is None:

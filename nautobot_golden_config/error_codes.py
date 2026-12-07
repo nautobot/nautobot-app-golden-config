@@ -32,7 +32,7 @@ ERROR_CODES = {
     "E3035": ErrorCode(
         troubleshooting="Open the Approval Workflow Definition referenced by the Golden Config Setting and check that it has at least one stage.",
         description="A Config Plan was generated for a device whose Golden Config Setting names an Approval Workflow Definition that cannot be started, so the Config Plan was not created.",
-        error_message="Cannot start approval workflow `{definition}` for the config plan on `{device}`, the definition has no stages.",
+        error_message="Cannot start approval workflow {definition} for the config plan on {device}, the definition has no stages.",
         recommendation="Add an approval stage to the Approval Workflow Definition, or remove it from the Golden Config Setting.",
     ),
     "E3036": ErrorCode(

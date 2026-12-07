@@ -391,8 +391,8 @@ class ConfigPlanTest(
         features = [rule1.feature, rule2.feature, rule3.feature]
         plan_types = ["intended", "missing", "remediation"]
         job_result_ids = [job_result1.id, job_result2.id, job_result3.id]
-        not_approved_status = Status.objects.get(name="Not Approved")
-        approved_status = Status.objects.get(name="Approved")
+        not_deployed_status = Status.objects.get(name="Not Deployed")
+        approved_status = Status.objects.get(name="In Progress")
 
         for cont in range(1, 4):
             plan = ConfigPlan.objects.create(
@@ -401,7 +401,7 @@ class ConfigPlanTest(
                 config_set=f"Test Config Set {cont}",
                 change_control_id=f"Test Change Control ID {cont}",
                 change_control_url=f"https://{cont}.example.com/",
-                status=not_approved_status,
+                status=not_deployed_status,
                 plan_result_id=job_result_ids[cont - 1],
             )
             plan.feature.add(features[cont - 1])
@@ -792,7 +792,7 @@ class ConfigPlanApprovalAPITestCase(APITestCase):
             device=self.device,
             config_set="hostname test",
             plan_result=create_job_result(),
-            status=Status.objects.get(name="Not Approved"),
+            status=Status.objects.get(name="Not Deployed"),
         )
         self.url = reverse("plugins-api:nautobot_golden_config-api:configplan-detail", kwargs={"pk": self.plan.pk})
 
@@ -806,9 +806,9 @@ class ConfigPlanApprovalAPITestCase(APITestCase):
         self.add_permissions(
             "nautobot_golden_config.view_configplan", "nautobot_golden_config.change_configplan", "extras.view_status"
         )
-        approved = Status.objects.get(name="Approved")
-        response = self.client.patch(self.url, {"status": approved.pk}, format="json", **self.header)
+        in_progress = Status.objects.get(name="In Progress")
+        response = self.client.patch(self.url, {"status": in_progress.pk}, format="json", **self.header)
         self.assertHttpStatus(response, status.HTTP_200_OK)
         self.plan.refresh_from_db()
-        self.assertEqual(self.plan.status, approved)
+        self.assertEqual(self.plan.status, in_progress)
         self.assertEqual(response.data["approval_state"], ApprovalWorkflowStateChoices.PENDING)

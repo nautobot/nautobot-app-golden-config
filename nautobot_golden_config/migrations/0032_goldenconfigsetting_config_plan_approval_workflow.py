@@ -14,7 +14,7 @@ class Migration(migrations.Migration):
             name="config_plan_approval_workflow",
             field=models.ForeignKey(
                 blank=True,
-                help_text="Approval Workflow Definition started for each Config Plan generated for devices in this setting's scope. When empty, Config Plan approval is tracked with the Config Plan status.",
+                help_text="Approval Workflow Definition started for each Config Plan generated for devices in this setting's scope. Config Plans cannot be generated for devices in scope while it is empty.",
                 limit_choices_to={
                     "model_content_type__app_label": "nautobot_golden_config",
                     "model_content_type__model": "configplan",

@@ -9,7 +9,7 @@ from django.core.management.base import BaseCommand
 from django.db import DEFAULT_DB_ALIAS
 from nautobot.apps.factory import get_random_instances
 from nautobot.dcim.models import Platform
-from nautobot.extras.models import DynamicGroup, GraphQLQuery, JobResult
+from nautobot.extras.models import DynamicGroup, GraphQLQuery, JobResult, Status
 from nautobot.extras.models import Job as JobModel
 from nautobot.extras.models.approvals import (
     ApprovalWorkflowDefinition,
@@ -28,6 +28,7 @@ from nautobot_golden_config.models import (
     GoldenConfig,
     GoldenConfigSetting,
 )
+from nautobot_golden_config.utilities.config_plan import config_plan_default_status
 
 APPROVERS_GROUP_NAME = "Golden Config Test Approvers"
 APPROVER_USERNAME = "gc-test-approver"
@@ -227,7 +228,7 @@ class Command(BaseCommand):
         # TODO: Create ConfigRemoves
         # TODO: Create ConfigReplaces
         # TODO: Create RemediationSettings
-        approver = self._generate_approval_workflow(golden_config_setting)
+        approver = self._generate_approval_workflow(golden_config_setting, db)
         self.stdout.write(f"Creating {len(devices)} ConfigPlans")
         for device in devices:
             job_model = GenerateConfigPlans().job_model
@@ -239,23 +240,24 @@ class Command(BaseCommand):
                 device=device,
                 config_set="""hostname foo""",
                 plan_result=plan_result,
+                status=config_plan_default_status(),
             )
         self._generate_approval_sample_plans(approver, devices[0])
         JobModel.objects.using(db).filter(module_name="nautobot_golden_config.jobs").update(
             enabled=True,
         )
 
-    def _generate_approval_workflow(self, golden_config_setting):
+    def _generate_approval_workflow(self, golden_config_setting, db):
         """Create an approval workflow and its approver, select it on the setting, and return the approver."""
         self.stdout.write("Creating Config Plan approval workflow test data...")
-        approver, _ = get_user_model().objects.get_or_create(username=APPROVER_USERNAME)
-        approvers, _ = Group.objects.get_or_create(name=APPROVERS_GROUP_NAME)
+        approver, _ = get_user_model().objects.using(db).get_or_create(username=APPROVER_USERNAME)
+        approvers, _ = Group.objects.using(db).get_or_create(name=APPROVERS_GROUP_NAME)
         approvers.user_set.add(approver)
-        definition, _ = ApprovalWorkflowDefinition.objects.get_or_create(
+        definition, _ = ApprovalWorkflowDefinition.objects.using(db).get_or_create(
             name=APPROVAL_DEFINITION_NAME,
             defaults={"model_content_type": ContentType.objects.get_for_model(ConfigPlan), "weight": 100},
         )
-        ApprovalWorkflowStageDefinition.objects.get_or_create(
+        ApprovalWorkflowStageDefinition.objects.using(db).get_or_create(
             approval_workflow_definition=definition,
             name="Network review",
             defaults={"sequence": 10, "min_approvers": 1, "approver_group": approvers},
@@ -267,16 +269,17 @@ class Command(BaseCommand):
         return approver
 
     def _generate_approval_sample_plans(self, approver, device):
-        """Create a Config Plan in each approval state, pending ones included."""
+        """Create Config Plans in each approval state, and approved ones in each deployment status."""
         job_model = GenerateConfigPlans().job_model
 
-        def create_sample_plan(plan_type, label):
+        def create_sample_plan(plan_type, label, status_name="Not Deployed"):
             return ConfigPlan.objects.create(
                 plan_type=plan_type,
                 device=device,
                 config_set=f"hostname {device.name}\n! approval sample: {label}",
                 change_control_id=f"{APPROVAL_SAMPLE_PREFIX}-{label}",
                 plan_result=JobResult.objects.create(job_model=job_model, user=approver),
+                status=Status.objects.get(name=status_name),
             )
 
         def respond(plan, state, comments):
@@ -292,6 +295,10 @@ class Command(BaseCommand):
         respond(denied_plan, "Denied", "Missing change control URL.")
         approved_plan = create_sample_plan(ConfigPlanTypeChoice.TYPE_REMEDIATION, "approved")
         respond(approved_plan, "Approved", "Reviewed, looks good.")
+        failed_plan = create_sample_plan(ConfigPlanTypeChoice.TYPE_REMEDIATION, "failed", "Failed")
+        respond(failed_plan, "Approved", "Reviewed, looks good.")
+        completed_plan = create_sample_plan(ConfigPlanTypeChoice.TYPE_REMEDIATION, "completed", "Completed")
+        respond(completed_plan, "Approved", "Reviewed, looks good.")
 
     def handle(self, *args, **options):
         """Entry point to the management command."""

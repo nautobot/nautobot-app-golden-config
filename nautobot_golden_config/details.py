@@ -185,7 +185,6 @@ golden_config = ui.ObjectDetailContent(
     ),
 )
 
-
 config_plan = ui.ObjectDetailContent(
     panels=(
         ui.ObjectFieldsPanel(

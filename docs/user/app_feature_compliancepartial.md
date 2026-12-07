@@ -20,7 +20,7 @@ This feature is particularly useful for:
 
 ### Platform Support
 
-Partial configuration compliance requires the **Network driver** of the device's Platform to be supported by the `hier_config` library. Nautobot derives the `hier_config` platform from the Network driver, and shows it under **Network driver mappings** on the Platform page. See the [hier_config drivers documentation](https://hier-config.readthedocs.io/en/latest/user/drivers/) for the supported platforms.
+Partial configuration compliance requires the **Network driver** of the device's Platform to be supported by the `hier_config` library. Nautobot derives the `hier_config` platform from the Network driver, and shows it under **Network driver mappings** on the Platforms detail page. See the [hier_config drivers documentation](https://hier-config.readthedocs.io/en/latest/user/drivers/) for the supported platforms.
 
 Network drivers can be mapped to a supported `hier_config` platform with the Nautobot [`NETWORK_DRIVERS`](https://docs.nautobot.com/projects/core/en/stable/user-guide/administration/configuration/settings/#network_drivers) setting.
 
@@ -33,7 +33,7 @@ Network drivers can be mapped to a supported `hier_config` platform with the Nau
 
 To create a partial compliance rule, set the **Config Type** of the compliance rule to `Partial CLI`.
 
-The **Config to Match** field is mandatory and must be YAML consisting of one or more rule blocks. Each rule block uses the `match_rules` key containing an ordered list of match rules, one for each level of the configuration hierarchy: the first entry matches a top-level line, the second a line under it, and so on.
+The **Config to Match** field is mandatory and must be valid YAML and consist of one or more rule blocks. Each rule block uses the `match_rules` key containing an ordered list of match rules, one for each level of the configuration hierarchy: the first entry matches a top-level line, the second a line under it, and so on.
 
 ### Match Rule Keywords
 
@@ -47,7 +47,7 @@ Each match rule uses one or more of the following keywords:
 | `contains` | contains the given text |
 | `re_search` | matches the given regular expression anywhere in the line |
 
-- `equals`, `startswith`, `endswith` and `contains` also accept a list of values. The line matches when any of the values matches.
+- `equals`, `startswith`, `endswith` and `contains` also accept a list of values. The line matches when any of the values match.
 - When a match rule has more than one keyword, the line must match all of them.
 
 For example, the following rule matches the `ip flow monitor ... input` lines of the GigabitEthernet and TenGigabitEthernet interfaces:

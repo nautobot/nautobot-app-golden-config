@@ -59,6 +59,10 @@ def _split_unified_diff(diff_text):
 
     Returns a tuple of (original, modified) containing only the lines covered by the diff's hunks,
     with each hunk header kept on both sides as a separator.
+
+    Expects the format stored in `GoldenConfig.compliance_config` by
+    `nornir_plays.config_compliance.diff_files`: lines read with their own line endings, diffed with
+    `lineterm=""` and joined with newlines, which leaves an empty string after each line.
     """
     original, modified = [], []
     in_hunk = False
@@ -254,11 +258,16 @@ class GoldenConfigUIViewSet(  # pylint: disable=abstract-method
         backup_config = self.config_details.backup_config
         intended_config = self.config_details.intended_config
         changed_sections_only = False
-        if not (backup_config and intended_config) and self.config_details.compliance_config:
+        no_differences = bool(backup_config and intended_config) and backup_config == intended_config
+        if not (backup_config and intended_config):
             # The full configs are only stored in the database by the backup and intended jobs. When the
-            # repositories are populated by other means, fall back to the diff stored by the compliance job.
-            backup_config, intended_config = _split_unified_diff(self.config_details.compliance_config)
-            changed_sections_only = True
+            # repositories are populated by other means, fall back to the diff stored by the compliance job,
+            # which is empty when the device was compliant.
+            if self.config_details.compliance_config:
+                backup_config, intended_config = _split_unified_diff(self.config_details.compliance_config)
+                changed_sections_only = True
+            elif self.config_details.compliance_last_success_date:
+                no_differences = True
         return self._post_render(
             request,
             backup_config=backup_config,
@@ -266,6 +275,7 @@ class GoldenConfigUIViewSet(  # pylint: disable=abstract-method
             backup_date=backup_date.strftime("%b %d %Y") if backup_date else None,
             intended_date=intended_date.strftime("%b %d %Y") if intended_date else None,
             changed_sections_only=changed_sections_only,
+            no_differences=no_differences,
         )
 
 

@@ -1,1 +1,0 @@
-- [Local Nautobot source](reference_nautobot_source.md) — installed Nautobot 3.2.x trees to grep for API checks; GC venv has none

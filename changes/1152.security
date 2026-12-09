@@ -1,0 +1,1 @@
+Fixed the Generate Intended Config REST API returning a diff against the stored intended configuration to users without permission to view the device's Golden Config.

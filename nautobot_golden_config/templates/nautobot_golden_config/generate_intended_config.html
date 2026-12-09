@@ -19,9 +19,6 @@
             white-space: pre;
             padding: 11.5px;
         }
-        #id_diff_render .nb-editor-container {
-            max-height: 50vh;
-        }
         .nav-tabs li.disabled a {
             pointer-events: none;
         }
@@ -306,7 +303,7 @@
                     }
                     diff_render_div.innerHTML = "";
                     if (responseData.diff == null) {
-                        diff_render_div.innerHTML = "<p>No intended configuration available to diff against. You may need to run the intended configuration job first.</p>";
+                        diff_render_div.innerHTML = "<p>No prior intended configuration is available to diff against. The intended configuration job may not have run for this device, or you may not have permission to view its Golden Config.</p>";
                     // output a message if no diff
                     } else if (responseData.diff === "") {
                         diff_render_div.innerHTML = "<p>No changes detected.</p>";
@@ -336,6 +333,9 @@
                     diff_tab.classList.remove("disabled");
                 }
             } catch (error) {
+                if (renderRequest !== renderRequestCount) {
+                    return;
+                }
                 rendered_config_code_block.innerHTML = sanitize(`An error occurred:\n\n${error.message}`);
             }
         }

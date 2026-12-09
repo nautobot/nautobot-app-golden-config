@@ -245,6 +245,17 @@ class GoldenConfigComplianceDetailsViewTestCase(TestCase):
         self.assertIn("No differences between the backup and intended configuration.", content)
         self.assertNotIn('id="gc-diff-editor"', content)
 
+    def test_compliance_details_compliant_without_stored_configs(self):
+        self.golden_config.backup_config = ""
+        self.golden_config.intended_config = ""
+        self.golden_config.compliance_config = ""
+        self.golden_config.compliance_last_success_date = datetime.datetime(2026, 1, 2, tzinfo=datetime.timezone.utc)
+        self.golden_config.validated_save()
+        content = self._get()
+        self.assertIn("No differences between the backup and intended configuration.", content)
+        self.assertNotIn("A diff is not available", content)
+        self.assertNotIn('id="gc-diff-editor"', content)
+
 
 class GoldenConfigListViewTestCase(TestCase):
     """Test GoldenConfigListView."""

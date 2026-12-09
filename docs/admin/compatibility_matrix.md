@@ -25,3 +25,5 @@ While that last supported version will not be strictly enforced via the `max_ver
 | 2.5.x                 | 2.4.2                          | 2.4.99                        |
 | 2.6.x                 | 2.4.20                         | 2.4.99                        |
 | 3.0.x                 | 3.0.0                          | 3.99.99                       |
+| 3.1.x                 | 3.1.0                          | 3.99.99                       |
+| 3.2.x                 | 3.2.10                         | 3.99.99                       |

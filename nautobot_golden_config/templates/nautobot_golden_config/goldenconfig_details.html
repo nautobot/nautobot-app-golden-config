@@ -8,7 +8,9 @@
 
 {% block javascript %}
     {{ block.super }}
-    <script src="{% static 'js/editor.js' %}"></script>
+    {% if format == 'diff' %}
+        <script src="{% static 'js/editor.js' %}"></script>
+    {% endif %}
     <script>
         var clipboard = new ClipboardJS('.btn');
         clipboard.on('success', function (e) {});

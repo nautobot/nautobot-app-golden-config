@@ -21,10 +21,10 @@
             {% if changed_sections_only %}
                 <p class="text-secondary mb-2">Only the changed sections recorded by the last compliance run are shown, as the full backup and intended configurations are not stored for this device.</p>
             {% endif %}
-            {% if not backup_config or not intended_config %}
-                <span class="text-secondary">A diff is not available until both the backup and intended configuration jobs have run for this device.</span>
-            {% elif backup_config == intended_config %}
+            {% if no_differences %}
                 <span class="text-secondary">No differences between the backup and intended configuration.</span>
+            {% elif not backup_config or not intended_config %}
+                <span class="text-secondary">A diff is not available until both the backup and intended configuration jobs have run for this device.</span>
             {% else %}
                 {% comment %}
                 On the full-page view Nautobot core's js/editor.js initializes this container on DOMContentLoaded.
@@ -32,7 +32,7 @@
                 initializes it with window.nb.editor.create instead. Line numbers are hidden when only the changed
                 sections are shown, as they would not match the line numbers of the device configuration.
                 {% endcomment %}
-                <div class="nb-editor-container" data-lang="text" data-mode="diff" data-modified="{{ intended_config }}" data-options='{"renderSideBySide": {{ is_modal|yesno:"false,true" }}, "lineNumbers": "{{ changed_sections_only|yesno:"off,on" }}", "lineDecorationsWidth": 10, "hideUnchangedRegions": {"enabled": true}, "ignoreTrimWhitespace": false}' data-original="{{ backup_config }}" id="gc-diff-editor" style="max-height: {{ is_modal|yesno:"70vh,800px" }}"></div>
+                <div class="nb-editor-container" data-lang="text" data-mode="diff" data-modified="{{ intended_config }}" data-options='{"renderSideBySide": {{ is_modal|yesno:"false,true" }}, "lineNumbers": "{{ changed_sections_only|yesno:"off,on" }}", "lineDecorationsWidth": 10, "hideUnchangedRegions": {"enabled": true}, "ignoreTrimWhitespace": false}' data-original="{{ backup_config }}" id="gc-diff-editor"></div>
             {% endif %}
         {% else %}
             <pre id="{{ title_name|slugify }}_{{ device_name|slugify }}">{{ output }}</pre>

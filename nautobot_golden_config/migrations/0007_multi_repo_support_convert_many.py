@@ -20,6 +20,15 @@ def convert_many_repos(apps, schema_editor):
         ]
 
 
+def revert_many_repos(apps, schema_editor):
+    """Copy the many-to-many repositories back to the temp `backup_repositories` and `intended_repositories`."""
+    GoldenConfigSetting = apps.get_model("nautobot_golden_config", "GoldenConfigSetting")
+
+    for settings_obj in GoldenConfigSetting.objects.all():
+        settings_obj.backup_repositories.set(settings_obj.backup_repository.all())
+        settings_obj.intended_repositories.set(settings_obj.intended_repository.all())
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("extras", "0013_default_fallback_value_computedfield"),
@@ -65,5 +74,5 @@ class Migration(migrations.Migration):
                 to="extras.GitRepository",
             ),
         ),
-        migrations.RunPython(code=convert_many_repos, reverse_code=migrations.RunPython.noop),
+        migrations.RunPython(code=convert_many_repos, reverse_code=revert_many_repos),
     ]

@@ -37,11 +37,30 @@ def create_and_link_gql_queries(apps, schema_editor):
             logger.info(msg)
 
 
+def unlink_gql_queries(apps, schema_editor):
+    """
+    Copy the Saved GraphQL Query strings back to the temp field and delete the queries created by this migration.
+    """
+    GoldenConfigSetting = apps.get_model("nautobot_golden_config", "GoldenConfigSetting")
+    GraphQLQuery = apps.get_model("extras", "GraphQLQuery")
+
+    created_query_pks = set()
+    for gc_setting_obj in GoldenConfigSetting.objects.filter(sot_agg_query__isnull=False):
+        gqlsq_obj = gc_setting_obj.sot_agg_query
+        gc_setting_obj.sot_agg_query_tmp = gqlsq_obj.query
+        gc_setting_obj.sot_agg_query = None
+        gc_setting_obj.save()
+        if gqlsq_obj.name.startswith(f"GC {gc_setting_obj.name} - "):
+            created_query_pks.add(gqlsq_obj.pk)
+
+    GraphQLQuery.objects.filter(pk__in=created_query_pks).delete()
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("nautobot_golden_config", "0016_convert_sotagg_queries_part3"),
     ]
 
     operations = [
-        migrations.RunPython(code=create_and_link_gql_queries, reverse_code=migrations.RunPython.noop),
+        migrations.RunPython(code=create_and_link_gql_queries, reverse_code=unlink_gql_queries),
     ]

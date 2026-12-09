@@ -10,10 +10,30 @@ def jsonify(apps, schedma_editor):
     attrs = ["actual", "extra", "intended", "missing"]
     for i in queryset:
         for attr in attrs:
-            value = getattr(i, attr)
-            if value:
-                setattr(i, attr, json.dumps(value))
+            # Empty strings must be encoded too, `''` is not valid JSON.
+            setattr(i, attr, json.dumps(getattr(i, attr)))
         i.save()
+
+
+def unjsonify(apps, schema_editor):
+    """Unwrap JSON-encoded strings after the fields are converted back to text."""
+    ConfigCompliance = apps.get_model("nautobot_golden_config", "ConfigCompliance")
+    attrs = ["actual", "extra", "intended", "missing"]
+    for i in ConfigCompliance.objects.all():
+        changed = False
+        for attr in attrs:
+            value = getattr(i, attr)
+            if not value:
+                continue
+            try:
+                loaded = json.loads(value)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(loaded, str):
+                setattr(i, attr, loaded)
+                changed = True
+        if changed:
+            i.save()
 
 
 class Migration(migrations.Migration):
@@ -22,7 +42,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(code=jsonify, reverse_code=migrations.RunPython.noop),
+        migrations.RunPython(code=jsonify, reverse_code=unjsonify),
         migrations.AlterField(
             model_name="compliancerule",
             name="match_config",

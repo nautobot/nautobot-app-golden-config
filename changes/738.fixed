@@ -1,1 +1,1 @@
-Added no-op reverse functions to data migrations so `migrate nautobot_golden_config zero` can run.
+Added reverse functions to data migrations so Golden Config migrations can be rolled back without losing data.

@@ -1,0 +1,2 @@
+Raised the minimum supported Nautobot version to 3.2.10.
+Dropped support for Python 3.10.

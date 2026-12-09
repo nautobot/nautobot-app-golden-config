@@ -6,6 +6,7 @@
 {% block title %}Configuration Overview{% endblock title %}
 
 {% block extra_styles %}
+    <link href="{% static 'nautobot_golden_config/css/diff_editor.css' %}" rel="stylesheet">
     <style>
         #actions {
             position: relative;
@@ -74,7 +75,7 @@
     {{ block.super }}
 
     <div class="modal fade" id="gc-modal" role="dialog">
-        <div class="modal-dialog modal-xl">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
                     <h1 class="modal-title">Golden Configuration</h1>
@@ -92,17 +93,48 @@
 {% block javascript %}
     {{ block.super }}
     <script src="{% static 'js/tableconfig.js' %}"></script>
+    <script src="{% static 'js/editor.js' %}"></script>
     <script>
         $(document).ready(function () {
+            // Incremented on every open and close, so a response that arrives late is ignored.
+            let modalRequestCount = 0;
+
+            function clearModalBody() {
+                const host = document.getElementById('gc-diff-editor');
+                if (host) {
+                    window.nb.editor.dispose(host);
+                }
+                $('#gc-modal-body').empty();
+            }
+
             $('#gc-modal').on('show.bs.modal', function (event) {
                 var trigger = event.relatedTarget;
                 if (!trigger) {
                     return;
                 }
+                const modalRequest = ++modalRequestCount;
                 $('#detail_view').attr({href: trigger.getAttribute('value'), target: '_blank'});
-                $('#gc-modal-body').load(trigger.dataset.href);
+                $.get(trigger.dataset.href, async function (html) {
+                    if (modalRequest !== modalRequestCount) {
+                        return;
+                    }
+                    clearModalBody();
+                    $('#gc-modal-body').html(html);
+                    const host = document.getElementById('gc-diff-editor');
+                    if (!host) {
+                        return;
+                    }
+                    await window.nb.editor.create(host);
+                    // The modal may have been closed or reopened while Monaco was loading.
+                    if (modalRequest !== modalRequestCount) {
+                        window.nb.editor.dispose(host);
+                    }
+                });
+            });
+            $('#gc-modal').on('hidden.bs.modal', function () {
+                modalRequestCount++;
+                clearModalBody();
             });
         });
-
     </script>
 {% endblock javascript %}

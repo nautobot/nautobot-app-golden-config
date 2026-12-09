@@ -4,20 +4,8 @@
 {% load static %}
 
 {% block extra_styles %}
-    <link href="{% static 'nautobot_golden_config/diff2html-3.4.43/diff2html.min.css' %}" rel="stylesheet"/>
+    <link href="{% static 'nautobot_golden_config/css/diff_editor.css' %}" rel="stylesheet">
     <style>
-        .d2h-tag {
-            display: none;
-        }
-        .d2h-file-name {
-            visibility: hidden;
-        }
-        .d2h-moved {
-            visibility: hidden;
-        }
-        .d2h-file-list-title {
-            display: none;
-        }
         pre:has(code) {
             padding: 0;
         }
@@ -96,7 +84,7 @@
 <pre><code class="language-json" contenteditable="true" id="id_graphql_data_code_block" onbeforeinput="return false"></code></pre>
                             </div>
                             <div class="tab-pane" id="id_diff_tab_content">
-                                <div id="id_diff_render"></div>
+                                <div class="overflow-hidden position-relative" id="id_diff_render"></div>
                             </div>
                         </div>
                     </div>
@@ -108,8 +96,10 @@
 
 {% block javascript %}
     {{ block.super }}
-    <script src="{% static 'nautobot_golden_config/diff2html-3.4.43/diff2html.min.js' %}"></script>
+    <script src="{% static 'js/editor.js' %}"></script>
     <script>
+        let renderRequestCount = 0;
+
         // When a device is selected, populate the GraphQL query field with the default query for that device
         async function handleDeviceFieldSelect(event) {
             const device_id = event.params.data.id;
@@ -272,6 +262,8 @@
             const url = "{% url 'plugins-api:nautobot_golden_config-api:generate_intended_config' %}";
             const diff_tab = document.getElementById("id_diff_tab");
             const diff_render_div = document.getElementById("id_diff_render");
+            // Identifies this request so that a slower, older response cannot overwrite a newer one.
+            const renderRequest = ++renderRequestCount;
 
             try {
                 rendered_config_code_block.innerHTML = "Loading...";
@@ -295,6 +287,9 @@
                     headers: {"Content-Type": "application/json"}
                 });
                 const responseData = await response.json();
+                if (renderRequest !== renderRequestCount) {
+                    return;
+                }
                 if (!response.ok) {
                     const msg = responseData.detail ? responseData.detail : response.statusText;
                     rendered_config_code_block.innerHTML = sanitize(`An error occurred:\n\n${msg}`);
@@ -303,23 +298,45 @@
                     rendered_config_code_block.innerHTML = sanitize(responseData.intended_config);
 
                     // render the diff
+                    const previousHost = diff_render_div.querySelector(".nb-editor-container");
+                    if (previousHost) {
+                        window.nb.editor.dispose(previousHost);
+                    }
+                    diff_render_div.innerHTML = "";
                     if (responseData.diff == null) {
-                        diff_render_div.innerHTML = "<p>No intended configuration available to diff against. You may need to run the intended configuration job first.</p>";
+                        diff_render_div.innerHTML = "<p>No prior intended configuration is available to diff against. The intended configuration job may not have run for this device, or you may not have permission to view its Golden Config.</p>";
                     // output a message if no diff
                     } else if (responseData.diff === "") {
                         diff_render_div.innerHTML = "<p>No changes detected.</p>";
                     } else {
-                        diff_render_div.innerHTML = Diff2Html.html(responseData.diff, {
-                            drawFileList: true,
-                            matching: "lines",
-                            outputFormat: "line-by-line",
+                        const host = document.createElement("div");
+                        host.className = "nb-editor-container";
+                        host.dataset.mode = "diff";
+                        host.dataset.lang = "text";
+                        host.dataset.original = responseData.prior_intended_config;
+                        host.dataset.modified = responseData.intended_config;
+                        host.dataset.options = JSON.stringify({
+                            renderSideBySide: false,
+                            lineNumbers: "on",
+                            lineDecorationsWidth: 10,
+                            hideUnchangedRegions: {enabled: true},
+                            ignoreTrimWhitespace: false,
                         });
+                        diff_render_div.appendChild(host);
+                        await window.nb.editor.create(host);
+                        if (renderRequest !== renderRequestCount) {
+                            window.nb.editor.dispose(host);
+                            return;
+                        }
                     }
 
                     // enable the diff tab
                     diff_tab.classList.remove("disabled");
                 }
             } catch (error) {
+                if (renderRequest !== renderRequestCount) {
+                    return;
+                }
                 rendered_config_code_block.innerHTML = sanitize(`An error occurred:\n\n${error.message}`);
             }
         }

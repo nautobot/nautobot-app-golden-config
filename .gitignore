@@ -343,3 +343,4 @@ GEMINI.md
 .ollama/
 # https://github.com/kirodotdev/Kiro
 .kiro/
+.claude/agent-memory/

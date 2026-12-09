@@ -1,5 +1,13 @@
 {% extends "base.html" %}
 {% load buttons %}
+{% load static %}
+
+{% block extra_styles %}
+    {{ block.super }}
+    {% if format == 'diff' %}
+        <link href="{% static 'nautobot_golden_config/css/diff_editor.css' %}" rel="stylesheet">
+    {% endif %}
+{% endblock extra_styles %}
 
 {% block content %}
     {% include "nautobot_golden_config/goldenconfig_detailsmodal.html" %}
@@ -7,6 +15,9 @@
 
 {% block javascript %}
     {{ block.super }}
+    {% if format == 'diff' %}
+        <script src="{% static 'js/editor.js' %}"></script>
+    {% endif %}
     <script>
         var clipboard = new ClipboardJS('.btn');
         clipboard.on('success', function (e) {});

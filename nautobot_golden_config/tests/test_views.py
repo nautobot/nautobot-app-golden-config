@@ -24,7 +24,13 @@ from packaging import version
 from nautobot_golden_config import models, views
 from nautobot_golden_config.utilities.constant import PLUGIN_CFG
 
-from .conftest import create_device_data, create_feature_rule_json, create_job_result
+from .conftest import (
+    create_device,
+    create_device_data,
+    create_feature_rule_json,
+    create_job_result,
+    dgs_gc_settings_and_job_repo_objects,
+)
 
 User = get_user_model()
 
@@ -68,40 +74,27 @@ class ConfigComplianceOverviewHelperTestCase(TestCase):
         # aggr = {"comp_percents": 0, "compliants": 0, "non_compliants": 0, "total": 0}
         # self.assertEqual(self.ccoh.plot_visual(aggr), None)
 
-    @mock.patch.dict("nautobot_golden_config.tables.CONFIG_FEATURES", {"sotagg": True})
-    def test_config_compliance_list_view_with_sotagg_enabled(self):
+    def test_golden_config_list_view_offers_sot_aggregate_action(self):
         models.GoldenConfig.objects.create(device=Device.objects.first())
         request = self.client.get("/plugins/golden-config/golden-config/", headers={"HX-Request": "true"})
         self.assertContains(request, '<span class="mdi mdi-code-json" title="SOT Aggregate Data"></span>')
 
-    @mock.patch.dict("nautobot_golden_config.tables.CONFIG_FEATURES", {"sotagg": False})
-    def test_config_compliance_list_view_with_sotagg_disabled(self):
-        models.GoldenConfig.objects.create(device=Device.objects.first())
-        request = self.client.get("/plugins/golden-config/golden-config/")
-        self.assertNotContains(request, '<span class="mdi mdi-code-json" title="SOT Aggregate Data"></span>')
-
     @mock.patch.object(views, "graph_ql_query")
-    @mock.patch.object(views, "get_device_to_settings_map")
     @mock.patch("nautobot_golden_config.models.GoldenConfigSetting")
-    def test_config_compliance_details_sotagg_error(
-        self, mock_gc_setting, mock_get_device_to_settings_map, mock_graphql_query
-    ):
+    def test_config_compliance_details_sotagg_error(self, mock_gc_setting, mock_graphql_query):
         device = Device.objects.first()
         mock_gc_setting.sot_agg_query = None
-        mock_get_device_to_settings_map.return_value = {device.id: mock_gc_setting}
+        mock_gc_setting.objects.get_for_device.return_value = mock_gc_setting
         request = self.client.get(f"/plugins/golden-config/golden-config/{device.pk}/sotagg/")
         expected = "{\n    &quot;Error&quot;: &quot;No saved `GraphQL Query` query was configured in the `Golden Config Setting`&quot;\n}"
         self.assertContains(request, expected)
         mock_graphql_query.assert_not_called()
 
     @mock.patch.object(views, "graph_ql_query")
-    @mock.patch.object(views, "get_device_to_settings_map")
     @mock.patch("nautobot_golden_config.models.GoldenConfigSetting")
-    def test_config_compliance_details_sotagg_no_error(
-        self, mock_gc_setting, mock_get_device_to_settings_map, mock_graph_ql_query
-    ):
+    def test_config_compliance_details_sotagg_no_error(self, mock_gc_setting, mock_graph_ql_query):
         device = Device.objects.first()
-        mock_get_device_to_settings_map.return_value = {device.id: mock_gc_setting}
+        mock_gc_setting.objects.get_for_device.return_value = mock_gc_setting
         mock_graph_ql_query.return_value = ("discard value", "This is a mock graphql result")
         request = self.client.get(f"/plugins/golden-config/golden-config/{device.pk}/sotagg/")
         expected = "This is a mock graphql result"
@@ -640,6 +633,39 @@ class ConfigComplianceUIViewSetTestCase(
         self.assertHttpStatus(self.client.post(self._get_url("bulk_delete"), data), 302)
         self.assertEqual(self._get_queryset().count(), initial_count - len(pk_list))
 
+    @override_settings(EXEMPT_VIEW_PERMISSIONS=[])
+    def test_bulk_delete_form_excludes_objects_without_permission(self):
+        """Check that bulk delete lists and deletes only the compliance records that the user has permission to delete.
+
+        This test overrides the core test of the same name, which posts ConfigCompliance pks. The Golden Config list page
+        posts Device pks.
+        """
+        permitted_device = Device.objects.get(name="Device 1")
+        denied_device = Device.objects.get(name="Device 2")
+        permitted_pks = sorted(
+            str(pk)
+            for pk in models.ConfigCompliance.objects.filter(device=permitted_device).values_list("pk", flat=True)
+        )
+
+        self.add_permissions(
+            "nautobot_golden_config.delete_configcompliance", constraints={"device__name": permitted_device.name}
+        )
+        denied_count = models.ConfigCompliance.objects.filter(device=denied_device).count()
+
+        # Press "Delete Selected" on the list page with both devices selected.
+        response = self.client.post(
+            self._get_url("bulk_delete"), {"pk": [str(permitted_device.pk), str(denied_device.pk)]}
+        )
+        self.assertHttpStatus(response, 200)
+        hidden_pks = re.findall(r'<input type="hidden" name="pk" value="([^"]+)"', response.content.decode())
+        self.assertEqual(sorted(hidden_pks), permitted_pks)
+
+        # Press the confirm button, posting the hidden inputs that the confirmation page rendered.
+        response = self.client.post(self._get_url("bulk_delete"), {"pk": hidden_pks, "confirm": True, "_confirm": True})
+        self.assertHttpStatus(response, 302)
+        self.assertFalse(models.ConfigCompliance.objects.filter(device=permitted_device).exists())
+        self.assertEqual(models.ConfigCompliance.objects.filter(device=denied_device).count(), denied_count)
+
     def test_overview_status_and_context(self):
         """The overview action returns HTTP 200 and populates expected context keys."""
         url = reverse("plugins:nautobot_golden_config:configcompliance_overview")
@@ -883,3 +909,39 @@ class FilteredComplianceDeviceIdsTestCase(TestCase):
         result = views._get_feature_compliance_queryset(filtered_device_ids).get(slug="filt-feat-a")
 
         self.assertEqual(result.count, 1)  # If this fails, the Cartesian product regression is present
+
+
+class GoldenConfigSettingViewRegressionTestCase(TestCase):
+    """Detail-tab and list-sort behavior for views that warn about disabled jobs."""
+
+    @classmethod
+    def setUpTestData(cls):
+        create_device()
+        dgs_gc_settings_and_job_repo_objects()
+        cls.feature = models.ComplianceFeature.objects.create(name="tabs", slug="tabs")
+
+    def setUp(self):
+        super().setUp()
+        self.user.is_superuser = True
+        self.user.save()
+
+    def test_detail_view_keeps_base_context(self):
+        """Views overriding `get_extra_context` still receive the base context that marks the active tab."""
+        response = self.client.get(f"/plugins/golden-config/compliance-feature/{self.feature.pk}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["active_tab"], "main")
+
+    def test_setting_list_ignores_sort_on_member_count(self):
+        """The Dynamic Group member count is not a database field, so the list must not try to order by it."""
+        response = self.client.get("/plugins/golden-config/golden-config-setting/?sort=dynamic_group__members__count")
+        self.assertEqual(response.status_code, 200)
+
+    def test_sotagg_view_reports_device_without_setting(self):
+        """The SoT Aggregate Data view explains, instead of erroring, when the device maps to no Setting."""
+        device = Device.objects.first()
+        models.GoldenConfig.objects.create(device=device)
+        models.GoldenConfigSetting.objects.all().delete()
+
+        response = self.client.get(f"/plugins/golden-config/golden-config/{device.pk}/sotagg/")
+
+        self.assertContains(response, "does not map to a Golden Config Setting")

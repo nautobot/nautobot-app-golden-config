@@ -1,4 +1,4 @@
-"""Django Models for tracking the configuration compliance per feature and device."""
+"""Django Models for tracking the configuration compliance per feature and device."""  # pylint: disable=too-many-lines
 
 import json
 import logging
@@ -11,6 +11,7 @@ from django.db.models.manager import BaseManager
 from django.utils.module_loading import import_string
 from hier_config import WorkflowRemediation, get_hconfig
 from hier_config.utils import hconfig_v2_os_v3_platform_mapper, load_hconfig_v2_options
+from lxml import etree
 from nautobot.apps.models import RestrictedQuerySet, extras_features
 from nautobot.apps.utils import render_jinja2
 from nautobot.core.models.generics import PrimaryModel
@@ -22,7 +23,7 @@ from netutils.config.compliance import feature_compliance
 from xmldiff import actions, main
 
 from nautobot_golden_config.choices import ComplianceRuleConfigTypeChoice, ConfigPlanTypeChoice, RemediationTypeChoice
-from nautobot_golden_config.utilities.constant import ENABLE_SOTAGG, PLUGIN_CFG
+from nautobot_golden_config.utilities.constant import PLUGIN_CFG
 
 LOGGER = logging.getLogger(__name__)
 GRAPHQL_STR_START = "query ($device_id: ID!)"
@@ -137,17 +138,44 @@ def _get_xml_compliance(obj):
                 formatted_diff.append(formatted_operation)
         return "\n".join(formatted_diff)
 
+    def _sort_xml(xml_string):
+        """Sort XML elements and attributes recursively for deterministic comparison."""
+
+        def canonical_sort(elem):
+            """Recursively sort XML elements by their canonical form."""
+            # Children are sorted first so that siblings differing only in their descendants,
+            # such as `<interface><name>...</name></interface>`, still get a deterministic order.
+            for child in elem:
+                canonical_sort(child)
+            elem[:] = sorted(elem, key=lambda child: etree.tostring(child, method="c14n", with_tail=False))
+
+        try:
+            parser = etree.XMLParser(remove_blank_text=True)
+            root = etree.fromstring(xml_string, parser=parser)  # noqa: S320
+            canonical_sort(root)
+            return etree.tostring(root, encoding="unicode", pretty_print=True)
+        except etree.ParseError:
+            return xml_string
+
     # Options for the diff operation. These are set to prefer updates over node insertions/deletions.
     diff_options = {
         "F": 0.1,
         "fast_match": True,
     }
-    missing = main.diff_texts(obj.actual, obj.intended, diff_options=diff_options)
-    extra = main.diff_texts(obj.intended, obj.actual, diff_options=diff_options)
+
+    if not obj.rule.config_ordered:
+        actual_xml = _sort_xml(obj.actual)
+        intended_xml = _sort_xml(obj.intended)
+    else:
+        actual_xml = obj.actual
+        intended_xml = obj.intended
+
+    missing = main.diff_texts(actual_xml, intended_xml, diff_options=diff_options)
+    extra = main.diff_texts(intended_xml, actual_xml, diff_options=diff_options)
 
     compliance = not missing and not extra
     compliance_int = int(compliance)
-    ordered = obj.ordered
+    ordered = obj.rule.config_ordered
     missing = _null_to_empty(_normalize_diff(missing))
     extra = _null_to_empty(_normalize_diff(extra))
 
@@ -545,8 +573,55 @@ class GoldenConfigSettingManager(BaseManager.from_queryset(RestrictedQuerySet)):
             raise ValueError("The device argument must be a Device instance.")
         dynamic_group = device.dynamic_groups.exclude(golden_config_setting__isnull=True)
         if dynamic_group.exists():
-            return dynamic_group.order_by("-golden_config_setting__weight").first().golden_config_setting
+            # Match Meta.ordering (`-weight`, `name`) so a weight tie resolves deterministically
+            # to the lower-sorted name rather than an arbitrary DB row.
+            return (
+                dynamic_group.order_by("-golden_config_setting__weight", "golden_config_setting__name")
+                .first()
+                .golden_config_setting
+            )
         return None
+
+    def get_repos_for_settings(self, gcs_queryset, job_name):
+        """Return `(repos_to_sync, repos_to_push)` for the given settings and job.
+
+        Sync rules (read access):
+            - `backup_repository` is synced for `backup`, `compliance`, `all`.
+            - `intended_repository` is synced for `intended`, `compliance`, `all`.
+            - `jinja_repository` is synced for `intended`, `all`.
+            A repo is synced regardless of the corresponding `enable_*` flag so
+            that read-only consumers (compliance, all) can still operate.
+
+        Push rules (write access):
+            - `backup_repository` is pushed for `backup`, `all` only when
+              `enable_backup=True` on the setting.
+            - `intended_repository` is pushed for `intended`, `all` only when
+              `enable_intended=True` on the setting.
+            - `jinja_repository` is never pushed.
+        """
+        if isinstance(gcs_queryset, GoldenConfigSetting):
+            gcs_queryset = [gcs_queryset]
+
+        sync_jobs_backup = {"backup", "compliance", "all"}
+        sync_jobs_intended = {"intended", "compliance", "all"}
+        sync_jobs_jinja = {"intended", "all"}
+        push_jobs_backup = {"backup", "all"}
+        push_jobs_intended = {"intended", "all"}
+
+        repos_to_sync = []
+        repos_to_push = []
+        for setting in gcs_queryset:
+            if job_name in sync_jobs_backup and setting.backup_repository:
+                repos_to_sync.append(setting.backup_repository)
+                if job_name in push_jobs_backup and setting.enable_backup:
+                    repos_to_push.append(setting.backup_repository)
+            if job_name in sync_jobs_intended and setting.intended_repository:
+                repos_to_sync.append(setting.intended_repository)
+                if job_name in push_jobs_intended and setting.enable_intended:
+                    repos_to_push.append(setting.intended_repository)
+            if job_name in sync_jobs_jinja and setting.jinja_repository:
+                repos_to_sync.append(setting.jinja_repository)
+        return list(set(repos_to_sync)), list(set(repos_to_push))
 
 
 @extras_features(
@@ -554,6 +629,16 @@ class GoldenConfigSettingManager(BaseManager.from_queryset(RestrictedQuerySet)):
 )
 class GoldenConfigSetting(PrimaryModel):  # pylint: disable=too-many-ancestors
     """GoldenConfigSetting Model definition. This provides global configs instead of via configs.py."""
+
+    # Fields the Intended Configuration job needs to produce output. When `enable_intended` is on
+    # but any of these is unset, saving is still allowed and a non-blocking UI warning is shown.
+    INTENDED_REQUIRED_FIELDS = (
+        "sot_agg_query",
+        "jinja_repository",
+        "jinja_path_template",
+        "intended_repository",
+        "intended_path_template",
+    )
 
     name = models.CharField(max_length=100, unique=True)
     slug = models.SlugField(max_length=100, unique=True)
@@ -576,6 +661,11 @@ class GoldenConfigSetting(PrimaryModel):  # pylint: disable=too-many-ancestors
         verbose_name="Backup Path in Jinja Template Form",
         help_text="The Jinja path representation of where the backup file will be found. The variable `obj` is available as the device instance object of a given device, as is the case for all Jinja templates. e.g. `{{obj.location.name|slugify}}/{{obj.name}}.cfg`",
     )
+    enable_backup = models.BooleanField(
+        default=True,
+        verbose_name="Enable Backup",
+        help_text="Whether or not backups are performed by Golden Config. This can be disabled if backups are fetched from another process.",
+    )
     intended_repository = models.ForeignKey(
         to="extras.GitRepository",
         on_delete=models.PROTECT,
@@ -589,6 +679,11 @@ class GoldenConfigSetting(PrimaryModel):  # pylint: disable=too-many-ancestors
         blank=True,
         verbose_name="Intended Path in Jinja Template Form",
         help_text="The Jinja path representation of where the generated file will be placed. e.g. `{{obj.location.name|slugify}}/{{obj.name}}.cfg`",
+    )
+    enable_intended = models.BooleanField(
+        default=True,
+        verbose_name="Enable Intended",
+        help_text="Whether or not intended config tasks are performed by Golden Config. This can be disabled if intended configs are fetched from another process.",
     )
     jinja_repository = models.ForeignKey(
         to="extras.GitRepository",
@@ -622,6 +717,31 @@ class GoldenConfigSetting(PrimaryModel):  # pylint: disable=too-many-ancestors
         on_delete=models.PROTECT,
         related_name="golden_config_setting",
     )
+    enable_compliance = models.BooleanField(
+        default=True,
+        verbose_name="Enable Compliance",
+        help_text="Whether or not compliance tasks are performed by Golden Config.",
+    )
+    enable_plan = models.BooleanField(
+        default=True,
+        verbose_name="Enable Config Plan",
+        help_text="Whether or not config plan tasks are performed by Golden Config.",
+    )
+    enable_deploy = models.BooleanField(
+        default=True,
+        verbose_name="Enable Deploy",
+        help_text="Whether or not deploy tasks are performed by Golden Config.",
+    )
+    enable_sotagg = models.BooleanField(
+        default=True,
+        verbose_name="Enable SoT Aggregation",
+        help_text="Whether or not the SoT aggregation (GraphQL) data is provided by Golden Config.",
+    )
+    enable_postprocessing = models.BooleanField(
+        default=False,
+        verbose_name="Enable Postprocessing",
+        help_text="Whether or not intended configuration postprocessing is performed by Golden Config.",
+    )
     is_dynamic_group_associable_model = False
 
     objects = GoldenConfigSettingManager()
@@ -650,12 +770,37 @@ class GoldenConfigSetting(PrimaryModel):  # pylint: disable=too-many-ancestors
         verbose_name = "Golden Config Setting"
         ordering = ["-weight", "name"]  # Refer to weight comment in class docstring.
 
+    def get_missing_intended_requirements(self):
+        """Return the field names required for Intended generation that are not yet set.
+
+        Returns an empty list when `enable_intended` is off or the Setting is fully configured.
+        This intentionally does not raise: the missing fields are surfaced as a non-blocking UI
+        warning (see `add_intended_requirements_message`) rather than a validation error, so an
+        operator can enable Intended and stage a Setting before wiring up its repos and query.
+        """
+        if not self.enable_intended:
+            return []
+        # Read each field's `attname` so a foreign key is checked by its `_id` value without loading the related object.
+        return [
+            field for field in self.INTENDED_REQUIRED_FIELDS if not getattr(self, self._meta.get_field(field).attname)
+        ]
+
     def clean(self):
         """Validate the scope and GraphQL query."""
         super().clean()
 
-        if ENABLE_SOTAGG and not self.sot_agg_query:
-            raise ValidationError("A GraphQL query must be defined when `ENABLE_SOTAGG` is True")
+        if self.enable_sotagg and not self.sot_agg_query:
+            raise ValidationError(
+                {"sot_agg_query": "A GraphQL query must be defined when `Enable SoT Aggregation` is checked."}
+            )
+
+        path_errors = {
+            field: "The path must be relative to the repository root, remove the leading `/`."
+            for field in ("backup_path_template", "intended_path_template", "jinja_path_template")
+            if str(getattr(self, field)).lstrip().startswith("/")
+        }
+        if path_errors:
+            raise ValidationError(path_errors)
 
         if self.sot_agg_query:
             LOGGER.debug("GraphQL - test  query start with: `%s`", GRAPHQL_STR_START)

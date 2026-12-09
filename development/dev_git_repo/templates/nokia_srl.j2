@@ -1,0 +1,13 @@
+set / system aaa authentication user lab superuser true
+set / system name host-name {{ hostname }}
+set / system dns-instance mgmt network-instance mgmt
+set / system dns-instance mgmt search-list [ networktocode.com ]
+set / system ntp admin-state enable
+set / system ntp network-instance mgmt
+set / system ntp server 10.1.1.1
+set / system ntp server 10.2.2.2 prefer true
+set / system snmp access-group readonly security-level no-auth-no-priv
+set / system snmp access-group readwrite security-level no-auth-no-priv
+set / system snmp network-instance mgmt admin-state enable
+set / system information contact "John Smith"
+set / system information location NYC

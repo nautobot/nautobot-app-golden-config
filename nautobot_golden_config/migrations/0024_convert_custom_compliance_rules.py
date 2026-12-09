@@ -18,11 +18,20 @@ def convert_custom_compliance_rules(apps, schema_editor):
         compliance_rule.save()
 
 
+def revert_custom_compliance_rules(apps, schema_editor):
+    """
+    Convert custom compliance rules back to `config_type` `custom`.
+    """
+    ComplianceRule = apps.get_model("nautobot_golden_config", "ComplianceRule")
+
+    ComplianceRule.objects.filter(custom_compliance=True).update(config_type="custom")
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("nautobot_golden_config", "0023_alter_custom_compliance"),
     ]
 
     operations = [
-        migrations.RunPython(convert_custom_compliance_rules),
+        migrations.RunPython(code=convert_custom_compliance_rules, reverse_code=revert_custom_compliance_rules),
     ]

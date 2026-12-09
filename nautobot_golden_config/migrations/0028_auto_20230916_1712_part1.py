@@ -39,5 +39,6 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(alter_fields),
+        # Not reversible: there is no record of which values were NULL, and the nullable schema accepts the defaults.
+        migrations.RunPython(code=alter_fields, reverse_code=migrations.RunPython.noop),
     ]

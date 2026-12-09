@@ -14,5 +14,7 @@ class Migration(migrations.Migration):
         global_settings.save()
 
     operations = [
-        migrations.RunPython(insertData),
+        # Not reversible: at the 0001 state there is no name/slug to tell the default setting apart from
+        # user-created ones, and reversing 0001 drops the table anyway.
+        migrations.RunPython(code=insertData, reverse_code=migrations.RunPython.noop),
     ]

@@ -22,11 +22,27 @@ def create_dynamic_groups(apps, schedma_editor):
         i.save()
 
 
+def delete_dynamic_groups(apps, schedma_editor):
+    """Restore instance.scope from DynamicGroups and delete the DynamicGroups created by this migration."""
+    model = apps.get_model("extras.DynamicGroup")
+    qs = apps.get_model("nautobot_golden_config.GoldenConfigSetting").objects.filter(dynamic_group__isnull=False)
+    created_group_pks = set()
+    for i in qs:
+        d_group = i.dynamic_group
+        i.scope = d_group.filter
+        i.dynamic_group = None
+        i.save()
+        if d_group.name == f"GoldenConfigSetting {i.name} scope":
+            created_group_pks.add(d_group.pk)
+
+    model.objects.filter(pk__in=created_group_pks).delete()
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("nautobot_golden_config", "0019_convert_dynamicgroup_part_1"),
     ]
 
     operations = [
-        migrations.RunPython(code=create_dynamic_groups),
+        migrations.RunPython(code=create_dynamic_groups, reverse_code=delete_dynamic_groups),
     ]

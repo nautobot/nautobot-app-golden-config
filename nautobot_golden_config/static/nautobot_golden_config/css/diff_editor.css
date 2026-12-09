@@ -1,0 +1,19 @@
+/*
+ * Nautobot core editor.js (_updateEditorHeight) sizes .nb-editor-container to its full content
+ * height and only clamps when getComputedStyle(host).maxHeight parses as a number.
+ * Uncapped, a large diff grows without bound and Monaco renders every line instead of
+ * virtualizing. Percentages are unusable: CSSOM resolves max-height percentages as-is,
+ * so parseInt("100%") caps the editor at 100px.
+ *
+ * 45.625rem is Nautobot core's own 730px limit expressed in rem.
+ */
+#gc-diff-editor,
+#id_diff_render .nb-editor-container {
+    max-height: 45.625rem; /* 730px */
+}
+
+/* In the Config Overview modal, also keep the editor within the viewport. min() of absolute
+ * lengths computes to px, so parseInt() in editor.js still reads it. */
+#gc-modal #gc-diff-editor {
+    max-height: min(45.625rem, 70vh);
+}

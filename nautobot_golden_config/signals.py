@@ -15,17 +15,10 @@ def post_migrate_create_statuses(sender, apps=global_apps, **kwargs):  # pylint:
     ContentType = apps.get_model("contenttypes", "ContentType")  # pylint: disable=invalid-name
     for status_config in [
         {
-            "name": "Approved",
+            "name": "Not Deployed",
             "defaults": {
-                "description": "Config plan is approved",
-                "color": ColorChoices.COLOR_GREEN,
-            },
-        },
-        {
-            "name": "Not Approved",
-            "defaults": {
-                "description": "Config plan is not approved",
-                "color": ColorChoices.COLOR_RED,
+                "description": "Config deployment has not started",
+                "color": ColorChoices.COLOR_LIGHT_BLUE,
             },
         },
         {

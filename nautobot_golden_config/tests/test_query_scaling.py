@@ -63,7 +63,7 @@ class SettingResolutionQueryScalingTestCase(TestCase):
 
     def _measure(self):
         """Count the queries of each path with one approved ConfigPlan per device."""
-        status = Status.objects.get(name="Approved")
+        status = Status.objects.get(name="Not Deployed")
         plan_result = create_job_result()
         for device in Device.objects.filter(config_plan__isnull=True):
             ConfigPlan.objects.create(

@@ -34,6 +34,7 @@ from nautobot_golden_config.choices import ConfigPlanTypeChoice
 from nautobot_golden_config.exceptions import (
     BackupFailure,
     ComplianceFailure,
+    ConfigPlanNotApproved,
     GoldenConfigError,
     IntendedGenerationFailure,
 )
@@ -53,6 +54,7 @@ from nautobot_golden_config.utilities.helper import (
     format_e3038_message,
     format_e3039_message,
     get_device_to_settings_map,
+    get_error_message,
     get_inscope_settings_from_device_qs,
     get_job_filter,
     update_dynamic_groups_cache,
@@ -61,6 +63,8 @@ from nautobot_golden_config.utilities.helper import (
 InventoryPluginRegister.register("nautobot-inventory", NautobotORMInventory)
 
 name = "Golden Configuration"  # pylint: disable=invalid-name
+
+MAX_DEVICES_LISTED = 10
 
 
 def get_refreshed_repos(repository_records):
@@ -535,6 +539,41 @@ class GenerateConfigPlans(DebugLoggingMixin, Job, FormEntry):
                 self.logger.error(error_msg)
                 raise ValueError(error_msg)
 
+    @staticmethod
+    def _list_names(names):
+        """Join up to `MAX_DEVICES_LISTED` names and count the rest."""
+        listed = ", ".join(names[:MAX_DEVICES_LISTED])
+        if len(names) > MAX_DEVICES_LISTED:
+            listed += f" and {len(names) - MAX_DEVICES_LISTED} more"
+        return listed
+
+    def _validate_approval_workflows(self):
+        """Fail before creating any plan if a device in scope cannot start a Config Plan Approval Workflow."""
+        devices_without_workflow = []
+        devices_by_empty_definition = {}
+        has_stages = {}
+        for device in self._device_qs:
+            setting = GoldenConfigSetting.objects.get_for_device(device)
+            definition = setting.config_plan_approval_workflow if setting else None
+            if definition is None:
+                devices_without_workflow.append(device.name)
+                continue
+            if definition.pk not in has_stages:
+                has_stages[definition.pk] = definition.approval_workflow_stage_definitions.exists()
+            if not has_stages[definition.pk]:
+                devices_by_empty_definition.setdefault(definition, []).append(device.name)
+
+        error_msgs = [
+            get_error_message("E3035", definition=definition, device=self._list_names(names))
+            for definition, names in devices_by_empty_definition.items()
+        ]
+        if devices_without_workflow:
+            error_msgs.append(get_error_message("E3036", devices=self._list_names(devices_without_workflow)))
+        if error_msgs:
+            for error_msg in error_msgs:
+                self.logger.error(error_msg)
+            raise NornirNautobotException(error_msgs[0])
+
     def _generate_config_plan_from_feature(self):
         """Generate config plans from features."""
         for device in self._device_qs:
@@ -624,6 +663,7 @@ class GenerateConfigPlans(DebugLoggingMixin, Job, FormEntry):
         if not self._device_qs.exists():
             return
 
+        self._validate_approval_workflows()
         if self._plan_type in ["intended", "missing", "remediation"]:
             self.logger.debug("Starting config plan generation for compliance features.")
             self._generate_config_plan_from_feature()
@@ -665,6 +705,8 @@ class DeployConfigPlans(DebugLoggingMixin, Job):
         self.data = {**data, "config_plan": config_plan_qs}
         try:
             config_deployment(self)
+        except ConfigPlanNotApproved:
+            raise
         except Exception as error:  # pylint: disable=broad-exception-caught
             error_msg = f"`E3001:` General Exception handler, original error message ```{error}```"
             self.logger.error(error_msg)

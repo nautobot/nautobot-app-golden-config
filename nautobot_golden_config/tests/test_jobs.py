@@ -18,7 +18,12 @@ from django.contrib.contenttypes.models import ContentType
 from nautobot.apps.choices import JobResultStatusChoices
 from nautobot.apps.testing import TransactionTestCase, create_job_result_and_run_job
 from nautobot.dcim.models import Device
-from nautobot.extras.models import DynamicGroup, GitRepository, JobLogEntry, Status
+from nautobot.extras.models import (
+    DynamicGroup,
+    GitRepository,
+    JobLogEntry,
+    Status,
+)
 
 from nautobot_golden_config import jobs
 from nautobot_golden_config.models import ConfigPlan, GoldenConfigSetting
@@ -611,7 +616,10 @@ class GenerateConfigPlansContractTestCase(TransactionTestCase):
         def _record(this_self):
             captured.extend(sorted(this_self._device_qs.values_list("name", flat=True)))  # pylint: disable=protected-access
 
-        with patch.object(jobs.GenerateConfigPlans, "_generate_config_plan_from_manual", _record):
+        with (
+            patch.object(jobs.GenerateConfigPlans, "_generate_config_plan_from_manual", _record),
+            patch.object(jobs.GenerateConfigPlans, "_validate_approval_workflows", MagicMock()),
+        ):
             return create_job_result_and_run_job(
                 module="nautobot_golden_config.jobs",
                 name="GenerateConfigPlans",
@@ -668,13 +676,13 @@ class GenerateConfigPlansContractTestCase(TransactionTestCase):
         self.assertEqual(_e30xx(job_result, "E3039"), [])
 
 
-def _approved_plan_for(device, commands="hostname x"):
-    """Create an Approved ConfigPlan attached to a fresh JobResult, ready for deploy."""
+def _plan_for(device, commands="hostname x"):
+    """Create a ConfigPlan attached to a fresh JobResult, ready for deploy."""
     return ConfigPlan.objects.create(
         device=device,
         plan_type="manual",
         config_set=commands,
-        status=Status.objects.get(name="Approved"),
+        status=Status.objects.get(name="Not Deployed"),
         plan_result=create_job_result(),
     )
 
@@ -693,8 +701,8 @@ class DeployConfigPlansContractTestCase(TransactionTestCase):
         self.device = create_device(name="foobaz")
         self.device2 = create_orphan_device(name="foobaz2")
         dgs_gc_settings_and_job_repo_objects()
-        self.plan1 = _approved_plan_for(self.device)
-        self.plan2 = _approved_plan_for(self.device2)
+        self.plan1 = _plan_for(self.device)
+        self.plan2 = _plan_for(self.device2)
         super().setUp()
 
     def test_both_settings_enabled_passes_all_plans_to_deployment(self, mock_deploy):
@@ -785,7 +793,7 @@ class DeployConfigPlanJobButtonReceiverContractTestCase(TransactionTestCase):
         dgs_gc_settings_and_job_repo_objects()
         # See note in DeployConfigPlansContractTestCase.setUp — dev env defaults enable_deploy=False.
         GoldenConfigSetting.objects.all().update(enable_deploy=True)
-        self.plan = _approved_plan_for(self.device)
+        self.plan = _plan_for(self.device)
         super().setUp()
 
     def _run_receiver(self):

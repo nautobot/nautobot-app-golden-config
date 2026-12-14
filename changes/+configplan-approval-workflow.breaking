@@ -1,0 +1,1 @@
+Changed Config Plans to require an Approval Workflow, so after upgrading each Golden Config Setting must select a Config Plan Approval Workflow before Config Plans can be generated, and Config Plans generated before the upgrade must be deleted and generated again because they have no workflow and cannot be deployed.

@@ -36,7 +36,7 @@ class GoldenConfig(NautobotAppConfig):
     base_url = "golden-config"
     docs_view_name = "plugins:nautobot_golden_config:docs"
     default_settings = {
-        "default_deploy_status": "Not Approved",
+        "default_deploy_status": "Not Deployed",
         "postprocessing_callables": [],
         "postprocessing_subscribed": [],
         "per_feature_bar_width": 0.3,

@@ -26,7 +26,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("contenttypes", "0002_remove_content_type_name"),
         ("extras", "0127_approval_workflow_models"),
-        ("nautobot_golden_config", "0031_alter_configplan_change_control_url"),
+        ("nautobot_golden_config", "0034_goldenconfigsetting_enable_postprocessing_default"),
     ]
 
     operations = [

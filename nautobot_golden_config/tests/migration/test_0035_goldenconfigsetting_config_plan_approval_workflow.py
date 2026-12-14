@@ -6,8 +6,8 @@ from django_test_migrations.contrib.unittest_case import MigratorTestCase
 class ConfigPlanNotDeployedStatusMigrationTestCase(MigratorTestCase):
     """Config Plans on `Approved` and `Not Approved` move to `Not Deployed`, other statuses are kept."""
 
-    migrate_from = ("nautobot_golden_config", "0031_alter_configplan_change_control_url")
-    migrate_to = ("nautobot_golden_config", "0032_goldenconfigsetting_config_plan_approval_workflow")
+    migrate_from = ("nautobot_golden_config", "0034_goldenconfigsetting_enable_postprocessing_default")
+    migrate_to = ("nautobot_golden_config", "0035_goldenconfigsetting_config_plan_approval_workflow")
 
     def prepare(self):
         """Create Config Plans using the retired and the deployment statuses."""

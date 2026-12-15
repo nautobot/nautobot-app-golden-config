@@ -9,8 +9,10 @@ from nautobot.apps.testing import TestCase
 from nautobot.dcim.models import Platform
 from nautobot.extras.models import DynamicGroup, GitRepository, GraphQLQuery, Status
 
-from nautobot_golden_config.choices import RemediationTypeChoice
+from nautobot_golden_config.choices import ComplianceRuleConfigTypeChoice, RemediationTypeChoice
 from nautobot_golden_config.models import (
+    ComplianceFeature,
+    ComplianceRule,
     ConfigCompliance,
     ConfigPlan,
     ConfigRemove,
@@ -331,6 +333,113 @@ class GoldenConfigTestCase(TestCase):
 
 class ComplianceRuleTestCase(TestCase):
     """Test ComplianceRule Model."""
+
+    @classmethod
+    def setUpTestData(cls):
+        """Set up a device, and so a platform, and features for YANG rules."""
+        cls.device = create_device()
+        cls.vlan = ComplianceFeature.objects.create(name="vlan", slug="vlan")
+        cls.vlan_member = ComplianceFeature.objects.create(name="vlan_member", slug="vlan_member")
+
+    def yang_rule(self, match_config, feature=None, **kwargs):
+        """Return an unsaved YANG rule on the device's platform."""
+        return ComplianceRule(
+            feature=feature or self.vlan,
+            platform=self.device.platform,
+            config_type=ComplianceRuleConfigTypeChoice.TYPE_YANG,
+            match_config=match_config,
+            **kwargs,
+        )
+
+    def test_valid_yang_rule_saves(self):
+        rule = self.yang_rule("/restconf/data/sonic-vlan:sonic-vlan\n")
+        rule.validated_save()
+        self.assertEqual(rule.match_config, "/restconf/data/sonic-vlan:sonic-vlan\n")
+
+    def test_invalid_yang_rules_are_rejected(self):
+        cases = [
+            ("", {}, "match_config", "no YANG path set to match"),
+            ("/restconf/data/a:a\n/restconf/data/b:b", {}, "match_config", "exactly one path"),
+            ("sonic-vlan:sonic-vlan", {}, "match_config", "is not a full YANG path"),
+            ("/restconf/data/sonic-vlan", {}, "match_config", "is not a full YANG path"),
+            (
+                "/restconf/data/sonic-vlan:sonic-vlan",
+                {"config_remediation": True},
+                "config_remediation",
+                "not supported",
+            ),
+        ]
+        for match_config, kwargs, field, message in cases:
+            with self.subTest(match_config=match_config, **kwargs):
+                with self.assertRaises(ValidationError) as context:
+                    self.yang_rule(match_config, **kwargs).validated_save()
+                self.assertIn(message, " ".join(context.exception.message_dict[field]))
+
+    def test_two_yang_rules_on_one_container_and_platform_are_rejected(self):
+        self.yang_rule("/restconf/data/sonic-vlan:sonic-vlan").validated_save()
+        with self.assertRaises(ValidationError) as context:
+            self.yang_rule(
+                "/restconf/data/sonic-vlan:sonic-vlan/VLAN_MEMBER", feature=self.vlan_member
+            ).validated_save()
+        self.assertIn("already uses `sonic-vlan:sonic-vlan`", context.exception.message_dict["match_config"][0])
+
+    def test_editing_a_yang_rule_does_not_conflict_with_itself(self):
+        rule = self.yang_rule("/restconf/data/sonic-vlan:sonic-vlan")
+        rule.validated_save()
+        rule.description = "VLANs"
+        rule.validated_save()
+
+
+class YangComplianceTestCase(TestCase):
+    """Test compliance results for YANG rules."""
+
+    @classmethod
+    def setUpTestData(cls):
+        """Set up an unordered and an ordered YANG rule."""
+        cls.device = create_device()
+        cls.rules = {}
+        for ordered, path in [
+            (False, "/restconf/data/sonic-vlan:sonic-vlan"),
+            (True, "/restconf/data/sonic-port:sonic-port"),
+        ]:
+            feature = ComplianceFeature.objects.create(name=f"yang-{ordered}", slug=f"yang-{ordered}")
+            cls.rules[ordered] = ComplianceRule.objects.create(
+                feature=feature,
+                platform=cls.device.platform,
+                config_type=ComplianceRuleConfigTypeChoice.TYPE_YANG,
+                config_ordered=ordered,
+                match_config=path,
+            )
+
+    @staticmethod
+    def vlans(*names):
+        """Return a sonic-vlan document with the given VLAN names, in order."""
+        return {"sonic-vlan:sonic-vlan": {"VLAN": {"VLAN_LIST": [{"name": name} for name in names]}}}
+
+    def test_unordered_rule_ignores_list_order(self):
+        compliance = create_config_compliance(
+            self.device, self.rules[False], self.vlans("Vlan10", "Vlan20"), self.vlans("Vlan20", "Vlan10")
+        )
+        self.assertTrue(compliance.compliance)
+        self.assertFalse(compliance.ordered)
+
+    def test_ordered_rule_treats_reordered_lists_as_non_compliant(self):
+        compliance = create_config_compliance(
+            self.device, self.rules[True], self.vlans("Vlan10", "Vlan20"), self.vlans("Vlan20", "Vlan10")
+        )
+        self.assertFalse(compliance.compliance)
+        self.assertTrue(compliance.ordered)
+
+    def test_missing_and_extra_list_deepdiff_paths(self):
+        compliance = create_config_compliance(
+            self.device, self.rules[False], self.vlans("Vlan10", "Vlan30"), self.vlans("Vlan10", "Vlan20")
+        )
+        self.assertFalse(compliance.compliance)
+        self.assertEqual(compliance.missing, ["root['sonic-vlan:sonic-vlan']['VLAN']['VLAN_LIST'][1]['name']"])
+        self.assertEqual(compliance.extra, ["root['sonic-vlan:sonic-vlan']['VLAN']['VLAN_LIST'][1]['name']"])
+
+    def test_empty_backup_and_intended_are_compliant(self):
+        self.assertTrue(create_config_compliance(self.device, self.rules[False], {}, {}).compliance)
 
 
 class GoldenConfigSettingModelTestCase(TestCase):

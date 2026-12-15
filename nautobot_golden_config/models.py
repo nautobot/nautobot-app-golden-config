@@ -24,6 +24,7 @@ from xmldiff import actions, main
 
 from nautobot_golden_config.choices import ComplianceRuleConfigTypeChoice, ConfigPlanTypeChoice, RemediationTypeChoice
 from nautobot_golden_config.utilities.constant import PLUGIN_CFG
+from nautobot_golden_config.utilities.yang import parse_yang_path
 
 LOGGER = logging.getLogger(__name__)
 GRAPHQL_STR_START = "query ($device_id: ID!)"
@@ -90,8 +91,11 @@ def _get_cli_compliance(obj):
     }
 
 
-def _get_json_compliance(obj):
-    """This function performs the actual compliance for json serializable data."""
+def _get_deepdiff_compliance(actual, intended, ignore_order):
+    """Compare two JSON serializable documents; return `(compliant, missing, extra)`.
+
+    `missing` and `extra` list the DeepDiff paths of keys, list items and values that differ.
+    """
 
     def _normalize_diff(diff, path_to_diff):
         """Normalizes the diff to a list of keys and list indexes that have changed."""
@@ -101,26 +105,33 @@ def _get_json_compliance(obj):
         type_changes = list(diff.get("type_changes", {}).keys())
         return dictionary_items + list_items + values_changed + type_changes
 
-    diff = DeepDiff(
-        obj.actual, obj.intended, ignore_order=obj.ordered, report_repetition=True, threshold_to_diff_deeper=0
-    )
+    diff = DeepDiff(actual, intended, ignore_order=ignore_order, report_repetition=True, threshold_to_diff_deeper=0)
     if not diff:
-        compliance_int = 1
-        compliance = True
-        ordered = True
-        missing = ""
-        extra = ""
-    else:
-        compliance_int = 0
-        compliance = False
-        ordered = False
-        missing = _null_to_empty(_normalize_diff(diff, "added"))
-        extra = _null_to_empty(_normalize_diff(diff, "removed"))
+        return True, "", ""
+    return False, _null_to_empty(_normalize_diff(diff, "added")), _null_to_empty(_normalize_diff(diff, "removed"))
 
+
+def _get_json_compliance(obj):
+    """This function performs the actual compliance for json serializable data."""
+    compliance, missing, extra = _get_deepdiff_compliance(obj.actual, obj.intended, ignore_order=obj.ordered)
     return {
         "compliance": compliance,
-        "compliance_int": compliance_int,
-        "ordered": ordered,
+        "compliance_int": int(compliance),
+        "ordered": compliance,
+        "missing": missing,
+        "extra": extra,
+    }
+
+
+def _get_yang_compliance(obj):
+    """Compliance for one YANG path's backup and intended documents; list order matters only for ordered rules."""
+    compliance, missing, extra = _get_deepdiff_compliance(
+        obj.actual, obj.intended, ignore_order=not obj.rule.config_ordered
+    )
+    return {
+        "compliance": compliance,
+        "compliance_int": int(compliance),
+        "ordered": obj.rule.config_ordered,
         "missing": missing,
         "extra": extra,
     }
@@ -271,6 +282,7 @@ FUNC_MAPPER = {
     ComplianceRuleConfigTypeChoice.TYPE_CLI: _get_cli_compliance,
     ComplianceRuleConfigTypeChoice.TYPE_JSON: _get_json_compliance,
     ComplianceRuleConfigTypeChoice.TYPE_XML: _get_xml_compliance,
+    ComplianceRuleConfigTypeChoice.TYPE_YANG: _get_yang_compliance,
     RemediationTypeChoice.TYPE_HIERCONFIG: _get_hierconfig_remediation,
 }
 # The below conditionally add the custom provided compliance type
@@ -349,13 +361,13 @@ class ComplianceRule(PrimaryModel):  # pylint: disable=too-many-ancestors
     match_config = models.TextField(
         blank=True,
         verbose_name="Config to Match",
-        help_text="The config to match that is matched based on the parent most configuration. E.g.: For CLI `router bgp` or `ntp`. For JSON this is a top level key name. For XML this is a xpath query.",
+        help_text="The config to match that is matched based on the parent most configuration. E.g.: For CLI `router bgp` or `ntp`. For JSON this is a top level key name. For XML this is a xpath query. For YANG this is one full path, e.g. `/restconf/data/sonic-vlan:sonic-vlan`.",
     )
     config_type = models.CharField(
         max_length=20,
         default=ComplianceRuleConfigTypeChoice.TYPE_CLI,
         choices=ComplianceRuleConfigTypeChoice,
-        help_text="Whether the configuration is in CLI, JSON, or XML format.",
+        help_text="Whether the configuration is in CLI, JSON, XML, or YANG format.",
     )
     custom_compliance = models.BooleanField(
         default=False, help_text="Whether this Compliance Rule is proceeded as custom."
@@ -380,9 +392,48 @@ class ComplianceRule(PrimaryModel):  # pylint: disable=too-many-ancestors
         return f"{self.platform} - {self.feature.name}"
 
     def clean(self):
-        """Verify that if cli, then match_config is set."""
+        """Verify that if cli, then match_config is set, and that a YANG rule has one valid, unused path."""
+        super().clean()
         if self.config_type == ComplianceRuleConfigTypeChoice.TYPE_CLI and not self.match_config:
             raise ValidationError("CLI configuration set, but no configuration set to match.")
+        if self.config_type == ComplianceRuleConfigTypeChoice.TYPE_YANG:
+            errors = self._yang_errors()
+            if errors:
+                raise ValidationError(errors)
+
+    def _yang_errors(self):
+        """Return the YANG rule's validation errors, keyed by field."""
+        errors = {}
+        if self.config_remediation:
+            errors["config_remediation"] = "Remediation is not supported for YANG rules yet."
+        paths = [line.strip() for line in self.match_config.splitlines() if line.strip()]
+        if not paths:
+            errors["match_config"] = "YANG configuration set, but no YANG path set to match."
+            return errors
+        if len(paths) > 1:
+            errors["match_config"] = "YANG rules take exactly one path."
+            return errors
+        try:
+            yang_path = parse_yang_path(paths[0])
+        except ValueError as err:
+            errors["match_config"] = str(err)
+            return errors
+
+        # Two rules on one module and container would write to the same per-path files.
+        others = ComplianceRule.objects.filter(
+            platform_id=self.platform_id, config_type=ComplianceRuleConfigTypeChoice.TYPE_YANG
+        ).exclude(pk=self.pk)
+        for other in others.only("match_config"):
+            try:
+                other_path = parse_yang_path(other.match_config.strip())
+            except ValueError:
+                continue
+            if (other_path.module, other_path.container) == (yang_path.module, yang_path.container):
+                errors["match_config"] = (
+                    f"Another YANG rule on `{self.platform}` already uses `{yang_path.module}:{yang_path.container}`."
+                )
+                break
+        return errors
 
 
 @extras_features(

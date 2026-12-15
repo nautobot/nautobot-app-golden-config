@@ -54,4 +54,65 @@ ERROR_CODES = {
         ),
         recommendation="Either expand a Golden Config Setting's Dynamic Group to include the intended devices, or enable the corresponding `enable_<feature>` flag on the winning Setting(s) named by the preceding E3038 entries.",
     ),
+    "E3040": ErrorCode(
+        troubleshooting="Check the reason in the message. A 404 usually means the path does not exist on the device or its RESTCONF server does not implement it.",
+        description="The dispatcher's `get_yang_config` could not fetch one YANG rule path. The other paths are still backed up.",
+        error_message="Unable to back up YANG path `{path}`: `{reason}`.",
+        recommendation="Confirm the rule's path with a manual RESTCONF GET against the device, and fix the rule or the device's RESTCONF setup.",
+    ),
+    "E3041": ErrorCode(
+        troubleshooting="Look for the template at the path in the message, inside the Jinja repository.",
+        description="Generating intended configuration for a YANG rule, but its Jinja snippet does not exist.",
+        error_message="Unable to locate YANG template for `{path}` at `{file}`.",
+        recommendation="Add the snippet at `<rendered jinja_path_template without extension>/<container>/<module>.j2` in the Jinja repository.",
+    ),
+    "E3042": ErrorCode(
+        troubleshooting="Render the snippet and read its output. It must be YAML or JSON with a single top-level `<module>:<container>` key, or empty.",
+        description="A YANG rule's Jinja snippet failed to render, or its output is not a usable YANG document.",
+        error_message="Rendered YANG document for `{path}` is invalid: `{detail}`.",
+        recommendation='Fix the snippet so it renders to `{"<module>:<container>": {...}}` (YAML or JSON), or to nothing when the container should be empty.',
+    ),
+    "E3043": ErrorCode(
+        troubleshooting="Read libyang's message for the node and constraint that failed.",
+        description="A YANG document does not conform to the YANG models in `yang_models_path`.",
+        error_message="YANG validation failed for `{path}`: `{detail}`.",
+        recommendation="Fix the snippet (or, for a backup, the device) so the document matches the model, or update the models folder to the device's model revision.",
+    ),
+    "E3044": ErrorCode(
+        troubleshooting="Check that the `libyang` extra is installed and that `yang_models_path` points at an existing folder of `.yang` files.",
+        description="YANG validation is configured with `yang_models_path`, but it cannot run.",
+        error_message="YANG validation is configured but unavailable: `{detail}`.",
+        recommendation="Install Golden Config with the `yang` extra (it needs `gcc` and the OS `libyang-dev` package), fix the folder path, or unset `yang_models_path` to turn validation off.",
+    ),
+    "E3045": ErrorCode(
+        troubleshooting="Check that the backup and intended jobs ran for this device and wrote the per-path file named in the message.",
+        description="Running compliance for a YANG rule, but its per-path backup or intended file does not exist.",
+        error_message="Unable to locate {side} file for YANG path `{path}` at `{file}`.",
+        recommendation="Run the backup or intended job for the device, and check its logs for E3040 to E3043.",
+    ),
+    "E3046": ErrorCode(
+        troubleshooting="Check the dispatcher class set in `custom_dispatcher` for the platform.",
+        description="The dispatcher's `get_yang_config` returned a result that does not match the documented contract.",
+        error_message="Dispatcher returned an invalid result for `get_yang_config`: `{detail}`.",
+        recommendation='Return `{"config": {path: document}, "failed": {path: reason}}` with every requested path in exactly one of the two.',
+    ),
 }
+
+
+def get_error_message(error_code, **kwargs):
+    """Get the error message for a given error code.
+
+    Args:
+        error_code (str): The error code.
+        **kwargs: Any additional context data to be interpolated in the error message.
+
+    Returns:
+        str: The constructed error message.
+    """
+    try:
+        error_message = ERROR_CODES.get(error_code, ERROR_CODES["E3XXX"]).error_message.format(**kwargs)
+    except KeyError as missing_kwarg:
+        error_message = f"Error Code was found, but failed to format, message expected kwarg `{missing_kwarg}`."
+    except Exception:  # pylint: disable=broad-except
+        error_message = "Error Code was found, but failed to format message, unknown cause."
+    return f"{error_code}: {error_message}"

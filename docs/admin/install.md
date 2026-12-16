@@ -89,6 +89,10 @@ The app behavior can be controlled with the following list of settings:
 | per_feature_width         | 13                            | 13      | The width in inches that the overview table can be.                                                                                                                        |
 | per_feature_height        | 4                             | 4       | The height in inches that the overview table can be.                                                                                                                       |
 | jinja_env | {"lstrip_blocks": False} | See Note Below | A dictionary of Jinja2 Environment options compatible with Jinja2.SandboxEnvironment() |
+| yang_models_path | "/opt/nautobot/yang-models" | "" | A folder of `.yang` files used to validate the intended documents of YANG compliance rules. Empty turns validation off. Requires the `yang` extra, see the note below. |
+
+!!! note
+    YANG validation (`yang_models_path`) needs the optional `yang` extra: `pip install "nautobot-golden-config[yang]"`. It builds the libyang bindings from source, so the image needs `gcc` and the operating system's `libyang-dev` package. See [Navigating Compliance Using YANG](../user/app_feature_complianceyang.md#validation).
 
 !!! note
     `platform_slug_map` configuration was removed as of the `v2.0.0` release of Golden Config, for more information please review the [v2 Migration Guide](./migrating_to_v2.md)

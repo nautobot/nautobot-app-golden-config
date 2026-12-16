@@ -1,0 +1,1 @@
+Added a YANG compliance rule type that backs up, renders and compares one JSON document per RESTCONF path, with optional libyang validation.

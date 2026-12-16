@@ -59,6 +59,7 @@ best practice.
 The "Config to Match" section represents the configuration root elements. This would be the parent most key only. Additionally, the match is based on
 "Config Type", which could be JSON or CLI. For CLI based configs, the match is based on what a line starts with only. Meaning, there is an implicit greediness to the matching. All matches must start form the beginning of the line.
 For JSON based configs, the match is based on JSON's structure top level key name.
+For YANG based configs, it is one full RESTCONF path, such as `/restconf/data/sonic-vlan:sonic-vlan`, and each rule has its own backup and intended files. See [Navigating Compliance Using YANG](./app_feature_complianceyang.md).
 
 !!! note
     "Config to Match" is mandatory for CLI configurations. If config to match is not defined for JSON, the complete JSON configuration will be compared. If the config to match is defined, comparison will take place only for defined keys.

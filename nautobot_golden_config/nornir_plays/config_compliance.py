@@ -2,6 +2,7 @@
 
 # pylint: disable=relative-beyond-top-level
 import difflib
+import json
 import logging
 import os
 from collections import defaultdict
@@ -19,6 +20,7 @@ from nornir.core.task import Result, Task
 from nornir_nautobot.exceptions import NornirNautobotException
 
 from nautobot_golden_config.choices import ComplianceRuleConfigTypeChoice
+from nautobot_golden_config.error_codes import get_error_message
 from nautobot_golden_config.exceptions import ComplianceFailure
 from nautobot_golden_config.models import ComplianceRule, ConfigCompliance, GoldenConfig
 from nautobot_golden_config.nornir_plays.processor import ProcessGoldenConfig
@@ -29,6 +31,12 @@ from nautobot_golden_config.utilities.helper import (
     get_xml_subtree_with_full_path,
     render_jinja_template,
     verify_settings,
+)
+from nautobot_golden_config.utilities.yang import (
+    canonical_json,
+    get_yang_file_path,
+    parse_yang_path,
+    strip_template_extension,
 )
 
 InventoryPluginRegister.register("nautobot-inventory", NautobotORMInventory)
@@ -116,6 +124,70 @@ def diff_files(backup_file, intended_file):
     yield from difflib.unified_diff(backup, intended, lineterm="")
 
 
+def run_yang_compliance(obj, logger, settings, yang_rules: list) -> list[str]:
+    """Update compliance for each YANG rule from its per-path backup and intended files.
+
+    A rule with a missing file is skipped, leaving its previous result in place, and the others still run.
+
+    Returns:
+        list[str]: Unified diff lines for every rule whose files exist, each headed by its per-path file names.
+
+    Raises:
+        NornirNautobotException: `E3045` after the other rules are updated, when any rule had a missing file.
+    """
+    # `{side: (repository folder, rendered path template)}` for the backup and intended files.
+    roots = {
+        "backup": (
+            settings.backup_repository.filesystem_path,
+            render_jinja_template(obj, logger, strip_template_extension(settings.backup_path_template)),
+        ),
+        "intended": (
+            settings.intended_repository.filesystem_path,
+            render_jinja_template(obj, logger, strip_template_extension(settings.intended_path_template)),
+        ),
+    }
+    diff_lines, skipped = [], []
+    for rule in yang_rules:
+        yang_path = parse_yang_path(rule["obj"].match_config.strip())
+        files = {
+            side: get_yang_file_path(repository, rendered_template, yang_path, ".json")
+            for side, (repository, rendered_template) in roots.items()
+        }
+        absent = [side for side, file_path in files.items() if not os.path.exists(file_path)]
+        for side in absent:
+            logger.error(
+                get_error_message("E3045", side=side, path=yang_path.path, file=files[side]), extra={"object": obj}
+            )
+        if absent:
+            skipped.append(yang_path.path)
+            continue
+
+        documents = {}
+        for side, file_path in files.items():
+            with open(file_path, encoding="utf-8") as filehandler:
+                documents[side] = json.load(filehandler)
+        ConfigCompliance.objects.update_or_create(
+            device=obj,
+            rule=rule["obj"],
+            defaults={"actual": documents["backup"], "intended": documents["intended"], "missing": "", "extra": ""},
+        )
+        diff_lines.extend(
+            difflib.unified_diff(
+                canonical_json(documents["backup"]).splitlines(),
+                canonical_json(documents["intended"]).splitlines(),
+                fromfile=f"backup/{'/'.join(yang_path.file_parts)}.json",
+                tofile=f"intended/{'/'.join(yang_path.file_parts)}.json",
+                lineterm="",
+            )
+        )
+    if skipped:
+        raise NornirNautobotException(
+            f"`E3045:` Unable to run compliance for {len(skipped)} of {len(yang_rules)} YANG rule(s): "
+            f"{', '.join(skipped)}."
+        )
+    return diff_lines
+
+
 @close_threaded_db_connections
 def run_compliance(  # pylint: disable=too-many-arguments,too-many-locals
     task: Task,
@@ -140,26 +212,34 @@ def run_compliance(  # pylint: disable=too-many-arguments,too-many-locals
     compliance_obj.compliance_last_attempt_date = task.host.defaults.data["now"]
     compliance_obj.save()
 
-    intended_directory = settings.intended_repository.filesystem_path
-    intended_path_template_obj = render_jinja_template(obj, logger, settings.intended_path_template)
-    intended_file = os.path.join(intended_directory, intended_path_template_obj)
-
-    if not os.path.exists(intended_file):
-        error_msg = f"`E3005:` Unable to locate intended file for device at {intended_file}, preemptively failed."
-        logger.error(error_msg, extra={"object": obj})
-        raise NornirNautobotException(error_msg)
-
-    backup_directory = settings.backup_repository.filesystem_path
-    backup_template = render_jinja_template(obj, logger, settings.backup_path_template)
-    backup_file = os.path.join(backup_directory, backup_template)
-
-    if not os.path.exists(backup_file):
-        error_msg = f"`E3006:` Unable to locate backup file for device at {backup_file}, preemptively failed."
-        logger.error(error_msg, extra={"object": obj})
-        raise NornirNautobotException(error_msg)
-
     platform = obj.platform.network_driver
-    if not rules.get(platform):
+    platform_rules = rules.get(platform, [])
+    yang_rules = [
+        rule for rule in platform_rules if rule["obj"].config_type == ComplianceRuleConfigTypeChoice.TYPE_YANG
+    ]
+    file_rules = [rule for rule in platform_rules if rule not in yang_rules]
+
+    # A platform with only YANG rules has no full backup or intended file.
+    if file_rules or not yang_rules:
+        intended_directory = settings.intended_repository.filesystem_path
+        intended_path_template_obj = render_jinja_template(obj, logger, settings.intended_path_template)
+        intended_file = os.path.join(intended_directory, intended_path_template_obj)
+
+        if not os.path.exists(intended_file):
+            error_msg = f"`E3005:` Unable to locate intended file for device at {intended_file}, preemptively failed."
+            logger.error(error_msg, extra={"object": obj})
+            raise NornirNautobotException(error_msg)
+
+        backup_directory = settings.backup_repository.filesystem_path
+        backup_template = render_jinja_template(obj, logger, settings.backup_path_template)
+        backup_file = os.path.join(backup_directory, backup_template)
+
+        if not os.path.exists(backup_file):
+            error_msg = f"`E3006:` Unable to locate backup file for device at {backup_file}, preemptively failed."
+            logger.error(error_msg, extra={"object": obj})
+            raise NornirNautobotException(error_msg)
+
+    if not platform_rules:
         error_msg = (
             f"`E3007:` There is no defined `Configuration Rule` for platform network_driver `{platform}`, "
             "preemptively failed."
@@ -167,27 +247,32 @@ def run_compliance(  # pylint: disable=too-many-arguments,too-many-locals
         logger.error(error_msg, extra={"object": obj})
         raise NornirNautobotException(error_msg)
 
-    backup_cfg = _open_file_config(backup_file)
-    intended_cfg = _open_file_config(intended_file)
+    compliance_diffs = []
+    if file_rules:
+        backup_cfg = _open_file_config(backup_file)
+        intended_cfg = _open_file_config(intended_file)
 
-    for rule in rules[obj.platform.network_driver]:
-        _actual = get_config_element(rule, backup_cfg, obj, logger)
-        _intended = get_config_element(rule, intended_cfg, obj, logger)
+        for rule in file_rules:
+            _actual = get_config_element(rule, backup_cfg, obj, logger)
+            _intended = get_config_element(rule, intended_cfg, obj, logger)
 
-        # using update_or_create() method to conveniently update actual obj or create new one.
-        ConfigCompliance.objects.update_or_create(
-            device=obj,
-            rule=rule["obj"],
-            defaults={
-                "actual": _actual,
-                "intended": _intended,
-                "missing": "",
-                "extra": "",
-            },
-        )
+            # using update_or_create() method to conveniently update actual obj or create new one.
+            ConfigCompliance.objects.update_or_create(
+                device=obj,
+                rule=rule["obj"],
+                defaults={
+                    "actual": _actual,
+                    "intended": _intended,
+                    "missing": "",
+                    "extra": "",
+                },
+            )
+        compliance_diffs.append("\n".join(diff_files(backup_file, intended_file)))
+    if yang_rules:
+        compliance_diffs.append("\n".join(run_yang_compliance(obj, logger, settings, yang_rules)))
 
     compliance_obj.compliance_last_success_date = task.host.defaults.data["now"]
-    compliance_obj.compliance_config = "\n".join(diff_files(backup_file, intended_file))
+    compliance_obj.compliance_config = "\n".join(diff for diff in compliance_diffs if diff)
     compliance_obj.save()
     logger.info("Successfully tested compliance job.", extra={"object": obj})
 

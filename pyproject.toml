@@ -41,6 +41,8 @@ netutils = "^1.17.0"
 hier-config = "^3.4.1"
 nautobot-capacity-metrics = ">=4.0.0,<5.0.0"
 xmldiff = "^2.6.3"
+# Optional: YANG validation of intended documents. Needs gcc and the OS `libyang-dev` package to build.
+libyang = {version = ">=3.3.0,<3.4.0", optional = true}
 # Used for local development
 nautobot = ">=3.1.0,<4.0.0"
 
@@ -81,6 +83,10 @@ mkdocs-glightbox = "~0.5.2"
 
 [tool.poetry.extras]
 all = [
+    "libyang",
+]
+yang = [
+    "libyang",
 ]
 
 [tool.pylint.main]

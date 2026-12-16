@@ -137,6 +137,7 @@ PLUGINS_CONFIG = {
             "trim_blocks": is_truthy(os.getenv("NAUTOBOT_JINJA_ENV_TRIM_BLOCKS", "true")),
             "lstrip_blocks": is_truthy(os.getenv("NAUTOBOT_JINJA_ENV_LSTRIP_BLOCKS", "false")),
         },
+        "yang_models_path": os.environ.get("YANG_MODELS_PATH", ""),
         # "get_custom_compliance": "my.custom_compliance.func",
         # "default_deploy_status": "Not Approved",
         #

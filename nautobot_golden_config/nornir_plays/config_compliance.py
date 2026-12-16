@@ -175,8 +175,8 @@ def run_yang_compliance(obj, logger, settings, yang_rules: list) -> list[str]:
             difflib.unified_diff(
                 canonical_json(documents["backup"]).splitlines(),
                 canonical_json(documents["intended"]).splitlines(),
-                fromfile=f"backup/{yang_path.container}/{yang_path.module}.json",
-                tofile=f"intended/{yang_path.container}/{yang_path.module}.json",
+                fromfile=f"backup/{'/'.join(yang_path.file_parts)}.json",
+                tofile=f"intended/{'/'.join(yang_path.file_parts)}.json",
                 lineterm="",
             )
         )

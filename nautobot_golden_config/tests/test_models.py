@@ -375,13 +375,17 @@ class ComplianceRuleTestCase(TestCase):
                     self.yang_rule(match_config, **kwargs).validated_save()
                 self.assertIn(message, " ".join(context.exception.message_dict[field]))
 
-    def test_two_yang_rules_on_one_container_and_platform_are_rejected(self):
+    def test_yang_rules_on_one_container_with_different_subpaths_are_allowed(self):
+        self.yang_rule("/restconf/data/sonic-vlan:sonic-vlan/VLAN").validated_save()
+        self.yang_rule("/restconf/data/sonic-vlan:sonic-vlan/VLAN_MEMBER", feature=self.vlan_member).validated_save()
+
+    def test_two_yang_rules_stored_in_the_same_files_are_rejected(self):
         self.yang_rule("/restconf/data/sonic-vlan:sonic-vlan").validated_save()
         with self.assertRaises(ValidationError) as context:
-            self.yang_rule(
-                "/restconf/data/sonic-vlan:sonic-vlan/VLAN_MEMBER", feature=self.vlan_member
-            ).validated_save()
-        self.assertIn("already uses `sonic-vlan:sonic-vlan`", context.exception.message_dict["match_config"][0])
+            self.yang_rule("/api/v1/data/sonic-vlan:sonic-vlan", feature=self.vlan_member).validated_save()
+        self.assertIn(
+            "already uses `/restconf/data/sonic-vlan:sonic-vlan`", context.exception.message_dict["match_config"][0]
+        )
 
     def test_editing_a_yang_rule_does_not_conflict_with_itself(self):
         rule = self.yang_rule("/restconf/data/sonic-vlan:sonic-vlan")

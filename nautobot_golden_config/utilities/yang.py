@@ -16,33 +16,65 @@ from nautobot_golden_config.choices import ComplianceRuleConfigTypeChoice
 from nautobot_golden_config.error_codes import get_error_message
 
 YANG_SEGMENT_RE = re.compile(r"(?P<module>[A-Za-z_][\w.-]*):(?P<container>[A-Za-z_][\w.-]*)")
+# A RESTCONF path segment below the container: a node name, optionally module-qualified, optionally with list
+# keys (`server=10.0.0.1`). Keys are percent-encoded, so they hold no `/`; the name cannot be `.` or `..`.
+YANG_SUBPATH_SEGMENT_RE = re.compile(r"(?:(?P<module>[A-Za-z_][\w.-]*):)?(?P<name>[A-Za-z_][\w.-]*)(?:=[^/]*)?")
 # A literal file extension at the end of a path template, after its last Jinja expression.
 TEMPLATE_EXTENSION_RE = re.compile(r"\.[A-Za-z0-9]+$")
 
 
 class YangPath(NamedTuple):
-    """A YANG rule path and the module and container its files are named after."""
+    """A YANG rule path: its first `module:container` segment and the segments below it, which name its files."""
 
     path: str
     module: str
     container: str
+    subpath: tuple[str, ...] = ()
+
+    @property
+    def file_parts(self) -> tuple[str, ...]:
+        """Folders and file name, without extension, relative to a rendered path template.
+
+        `/restconf/data/sonic-vlan:sonic-vlan` gives `("sonic-vlan", "sonic-vlan")` and
+        `/restconf/data/openconfig-system:system/ntp` gives `("system", "openconfig-system", "ntp")`.
+        """
+        return (self.container, self.module, *self.subpath)
+
+    @property
+    def top_level_key(self) -> str:
+        """The top-level key of the document a RESTCONF server returns for the path (RFC 8040).
+
+        It is the target node's name, qualified with the module of its nearest qualified ancestor.
+        """
+        module, name = self.module, self.container
+        for segment in self.subpath:
+            match = YANG_SUBPATH_SEGMENT_RE.fullmatch(segment)
+            module, name = match["module"] or module, match["name"]
+        return f"{module}:{name}"
 
 
 def parse_yang_path(path: str) -> YangPath:
-    """Split a full YANG path such as `/restconf/data/sonic-vlan:sonic-vlan` into its module and container.
+    """Split a full YANG path such as `/restconf/data/sonic-vlan:sonic-vlan/VLAN` into its parts.
 
-    The first segment of the form `module:container` names the files. Segments after it, and list keys such as
-    `VLAN_LIST=Vlan10`, stay in `path` and play no part in the file names.
+    Segments before the first segment of the form `module:container` are the server's root and play no part in
+    the file names. The `module:container` segment and every segment after it, list keys included, do.
 
     Raises:
-        ValueError: When `path` has no leading `/` or no `module:container` segment.
+        ValueError: When `path` has no leading `/`, no `module:container` segment, or a segment after it that is
+            not a node name with optional module prefix and list keys.
     """
-    if path.startswith("/"):
-        for segment in path.split("/"):
-            match = YANG_SEGMENT_RE.fullmatch(segment)
-            if match:
-                return YangPath(path=path, module=match["module"], container=match["container"])
-    raise ValueError(f"`{path}` is not a full YANG path, for example `/restconf/data/sonic-vlan:sonic-vlan`.")
+    error = f"`{path}` is not a full YANG path, for example `/restconf/data/sonic-vlan:sonic-vlan`."
+    if not path.startswith("/"):
+        raise ValueError(error)
+    segments = path.split("/")
+    for index, segment in enumerate(segments):
+        match = YANG_SEGMENT_RE.fullmatch(segment)
+        if match:
+            subpath = tuple(segments[index + 1 :])
+            if not all(YANG_SUBPATH_SEGMENT_RE.fullmatch(part) for part in subpath):
+                raise ValueError(error)
+            return YangPath(path=path, module=match["module"], container=match["container"], subpath=subpath)
+    raise ValueError(error)
 
 
 def strip_template_extension(path_template: str) -> str:
@@ -56,11 +88,12 @@ def strip_template_extension(path_template: str) -> str:
 
 
 def get_yang_file_path(repo_path: str, rendered_template: str, yang_path: YangPath, extension: str) -> str:
-    """Return `<repo_path>/<rendered_template>/<container>/<module><extension>`.
+    """Return `<repo_path>/<rendered_template>/<container>/<module>[/<subpath>...]<extension>`.
 
     `rendered_template` is a `*_path_template` passed through `strip_template_extension` and then rendered.
     """
-    return os.path.join(repo_path, rendered_template, yang_path.container, f"{yang_path.module}{extension}")
+    *folders, name = yang_path.file_parts
+    return os.path.join(repo_path, rendered_template, *folders, f"{name}{extension}")
 
 
 def canonical_json(doc: dict) -> str:
@@ -204,7 +237,7 @@ def render_yang_intended(  # pylint: disable=too-many-arguments
 
     Raises:
         NornirNautobotException: `E3041` when the snippet does not exist, `E3042` when it fails to render or its
-            output is not `{}` or a mapping with the single key `<module>:<container>`, and `E3043` when the
+            output is not `{}` or a mapping with the single key `yang_path.top_level_key`, and `E3043` when the
             validator rejects it.
     """
     template_file = get_yang_file_path(jinja_root, rendered_jinja_template, yang_path, ".j2")
@@ -231,7 +264,7 @@ def render_yang_intended(  # pylint: disable=too-many-arguments
         doc = {}
     if not isinstance(doc, dict):
         raise invalid(f"output is a {type(doc).__name__}, not a mapping")
-    expected_key = f"{yang_path.module}:{yang_path.container}"
+    expected_key = yang_path.top_level_key
     if doc and list(doc) != [expected_key]:
         raise invalid(f"top-level keys are {sorted(doc)}, expected only `{expected_key}`")
 

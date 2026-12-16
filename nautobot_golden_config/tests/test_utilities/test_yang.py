@@ -48,20 +48,39 @@ module sonic-vlan {
 class ParseYangPathTestCase(TestCase):
     """Test `parse_yang_path`."""
 
-    def test_full_paths_give_module_and_container(self):
+    def test_full_paths_give_module_container_and_subpath(self):
         cases = [
-            ("/restconf/data/sonic-vlan:sonic-vlan", "sonic-vlan", "sonic-vlan"),
-            ("/api/v1/data/sonic-vlan:sonic-vlan", "sonic-vlan", "sonic-vlan"),
-            ("/restconf/data/sonic-port:sonic-port/PORT/PORT_LIST", "sonic-port", "sonic-port"),
-            ("/restconf/data/sonic-vlan:sonic-vlan/VLAN/VLAN_LIST=Vlan10", "sonic-vlan", "sonic-vlan"),
-            ("/restconf/data/openconfig-interfaces:interfaces", "openconfig-interfaces", "interfaces"),
+            ("/restconf/data/sonic-vlan:sonic-vlan", "sonic-vlan", "sonic-vlan", ()),
+            ("/api/v1/data/sonic-vlan:sonic-vlan", "sonic-vlan", "sonic-vlan", ()),
+            ("/restconf/data/sonic-port:sonic-port/PORT/PORT_LIST", "sonic-port", "sonic-port", ("PORT", "PORT_LIST")),
+            (
+                "/restconf/data/sonic-vlan:sonic-vlan/VLAN/VLAN_LIST=Vlan10",
+                "sonic-vlan",
+                "sonic-vlan",
+                ("VLAN", "VLAN_LIST=Vlan10"),
+            ),
+            ("/restconf/data/openconfig-interfaces:interfaces", "openconfig-interfaces", "interfaces", ()),
+            (
+                "/restconf/data/srl_nokia-system:system/srl_nokia-logging:logging",
+                "srl_nokia-system",
+                "system",
+                ("srl_nokia-logging:logging",),
+            ),
         ]
-        for path, module, container in cases:
+        for path, module, container, subpath in cases:
             with self.subTest(path=path):
-                self.assertEqual(parse_yang_path(path), YangPath(path, module, container))
+                self.assertEqual(parse_yang_path(path), YangPath(path, module, container, subpath))
 
     def test_paths_that_are_not_full_yang_paths_are_rejected(self):
-        for path in ["sonic-vlan:sonic-vlan", "/restconf/data/sonic-vlan", "", "/restconf/data/:sonic-vlan"]:
+        for path in [
+            "sonic-vlan:sonic-vlan",
+            "/restconf/data/sonic-vlan",
+            "",
+            "/restconf/data/:sonic-vlan",
+            "/restconf/data/sonic-vlan:sonic-vlan/",
+            "/restconf/data/sonic-vlan:sonic-vlan/../../etc",
+            "/restconf/data/sonic-vlan:sonic-vlan/.",
+        ]:
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "is not a full YANG path"):
                 parse_yang_path(path)
 
@@ -81,11 +100,29 @@ class YangFileLayoutTestCase(TestCase):
             with self.subTest(template=template):
                 self.assertEqual(strip_template_extension(template), expected)
 
-    def test_get_yang_file_path_builds_container_then_module(self):
-        port_path = YangPath("/restconf/data/sonic-port:sonic-port", "sonic-port", "sonic-port")
-        self.assertEqual(
-            get_yang_file_path("/repo", "leaf01", port_path, ".json"), "/repo/leaf01/sonic-port/sonic-port.json"
-        )
+    def test_get_yang_file_path_builds_container_module_then_subpath(self):
+        cases = [
+            ("/restconf/data/sonic-port:sonic-port", "/repo/leaf01/sonic-port/sonic-port.json"),
+            ("/restconf/data/openconfig-system:system/ntp", "/repo/leaf01/system/openconfig-system/ntp.json"),
+            (
+                "/restconf/data/openconfig-system:system/aaa/server-groups/server-group=tacacs",
+                "/repo/leaf01/system/openconfig-system/aaa/server-groups/server-group=tacacs.json",
+            ),
+        ]
+        for path, expected in cases:
+            with self.subTest(path=path):
+                self.assertEqual(get_yang_file_path("/repo", "leaf01", parse_yang_path(path), ".json"), expected)
+
+    def test_top_level_key_is_the_target_node_with_its_module(self):
+        cases = [
+            ("/restconf/data/sonic-vlan:sonic-vlan", "sonic-vlan:sonic-vlan"),
+            ("/restconf/data/openconfig-system:system/ntp", "openconfig-system:ntp"),
+            ("/restconf/data/sonic-vlan:sonic-vlan/VLAN/VLAN_LIST=Vlan10", "sonic-vlan:VLAN_LIST"),
+            ("/restconf/data/srl_nokia-system:system/srl_nokia-logging:logging/buffer", "srl_nokia-logging:buffer"),
+        ]
+        for path, expected in cases:
+            with self.subTest(path=path):
+                self.assertEqual(parse_yang_path(path).top_level_key, expected)
 
     def test_write_yang_document_is_byte_identical_for_equal_documents(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,6 +195,21 @@ class RenderYangIntendedTestCase(TestCase):
             with self.subTest(label), self.assertRaisesRegex(NornirNautobotException, "E3042"):
                 self.write_snippet(snippet)
                 self.render()
+
+    def test_snippet_below_the_container_renders_the_target_node(self):
+        ntp_path = parse_yang_path("/restconf/data/openconfig-system:system/ntp")
+        snippet = get_yang_file_path(self.tmp.name, "srl", ntp_path, ".j2")
+        os.makedirs(os.path.dirname(snippet), exist_ok=True)
+        with open(snippet, "w", encoding="utf8") as filehandler:
+            filehandler.write("openconfig-system:ntp:\n  config:\n    enabled: true\n")
+        document = render_yang_intended(
+            yang_path=ntp_path,
+            jinja_root=self.tmp.name,
+            rendered_jinja_template="srl",
+            jinja_env=self.jinja_env,
+            context={},
+        )
+        self.assertEqual(document, {"openconfig-system:ntp": {"config": {"enabled": True}}})
 
     def test_validator_runs_on_the_rendered_document(self):
         self.write_snippet("sonic-vlan:sonic-vlan: {}")

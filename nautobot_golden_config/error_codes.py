@@ -64,13 +64,13 @@ ERROR_CODES = {
         troubleshooting="Look for the template at the path in the message, inside the Jinja repository.",
         description="Generating intended configuration for a YANG rule, but its Jinja snippet does not exist.",
         error_message="Unable to locate YANG template for `{path}` at `{file}`.",
-        recommendation="Add the snippet at `<rendered jinja_path_template without extension>/<container>/<module>.j2` in the Jinja repository.",
+        recommendation="Add the snippet at `<rendered jinja_path_template without extension>/<container>/<module>[/<subpath>].j2` in the Jinja repository.",
     ),
     "E3042": ErrorCode(
-        troubleshooting="Render the snippet and read its output. It must be YAML or JSON with a single top-level `<module>:<container>` key, or empty.",
+        troubleshooting="Render the snippet and read its output. It must be YAML or JSON with a single top-level key naming the target node of the path, such as `<module>:<container>`, or empty.",
         description="A YANG rule's Jinja snippet failed to render, or its output is not a usable YANG document.",
         error_message="Rendered YANG document for `{path}` is invalid: `{detail}`.",
-        recommendation='Fix the snippet so it renders to `{"<module>:<container>": {...}}` (YAML or JSON), or to nothing when the container should be empty.',
+        recommendation='Fix the snippet so it renders to `{"<module>:<node>": {...}}` (YAML or JSON) for the target node of the path, or to nothing when it should be empty.',
     ),
     "E3043": ErrorCode(
         troubleshooting="Read libyang's message for the node and constraint that failed.",

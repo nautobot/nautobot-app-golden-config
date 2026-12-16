@@ -419,7 +419,7 @@ class ComplianceRule(PrimaryModel):  # pylint: disable=too-many-ancestors
             errors["match_config"] = str(err)
             return errors
 
-        # Two rules on one module and container would write to the same per-path files.
+        # Two rules whose paths differ only in the server's root would write to the same per-path files.
         others = ComplianceRule.objects.filter(
             platform_id=self.platform_id, config_type=ComplianceRuleConfigTypeChoice.TYPE_YANG
         ).exclude(pk=self.pk)
@@ -428,9 +428,10 @@ class ComplianceRule(PrimaryModel):  # pylint: disable=too-many-ancestors
                 other_path = parse_yang_path(other.match_config.strip())
             except ValueError:
                 continue
-            if (other_path.module, other_path.container) == (yang_path.module, yang_path.container):
+            if other_path.file_parts == yang_path.file_parts:
                 errors["match_config"] = (
-                    f"Another YANG rule on `{self.platform}` already uses `{yang_path.module}:{yang_path.container}`."
+                    f"Another YANG rule on `{self.platform}` already uses `{other_path.path}`, which is stored in "
+                    f"the same files."
                 )
                 break
         return errors

@@ -7,7 +7,7 @@ Community SONiC is the first platform this was built and tested against. Any dev
 ## Caveats
 
 - A `YANG` rule's **Config to Match** holds exactly one **full** RESTCONF path, including the root, for example `/restconf/data/sonic-vlan:sonic-vlan`. The short form `sonic-vlan:sonic-vlan` is rejected, because vendors do not all use `/restconf/data/` as the root.
-- The first `module:container` segment of the path names the rule's files. Two `YANG` rules on one platform cannot use the same `module:container`.
+- The path from its first `module:container` segment onward names the rule's files, so several rules can check different parts of one container, such as `/restconf/data/openconfig-system:system/ntp` and `/restconf/data/openconfig-system:system/aaa`. Two `YANG` rules on one platform cannot use the same path, even with different roots.
 - Remediation and config plans are not supported for `YANG` rules yet.
 - **Config Ordered** decides whether list order matters. Leave it off for lists that a device returns sorted by key.
 - The backup job's `remove_lines` and `substitute_lines` (Config Remove and Config Replace) and intended postprocessing do not apply to YANG documents.
@@ -15,13 +15,15 @@ Community SONiC is the first platform this was built and tested against. Any dev
 
 ## How it works
 
-Every job builds file locations the same way: `<repository>/<rendered path template>/<container>/<module><extension>`. A literal file extension at the end of the path template is dropped first, so YANG files sit in a folder beside the device's full config file on a mixed platform.
+Every job builds file locations the same way: `<repository>/<rendered path template>/<container>/<module>[/<subpath>]<extension>`, where `<subpath>` is the rest of the path after `module:container`, list keys included. A literal file extension at the end of the path template is dropped first, so YANG files sit in a folder beside the device's full config file on a mixed platform.
 
 | Use | Template field | Extension | Example for `leaf01` and `/restconf/data/sonic-vlan:sonic-vlan` |
 | --- | --- | --- | --- |
 | Backup | `backup_path_template` = `{{ obj.name }}.cfg` | `.json` | `<backup repo>/leaf01/sonic-vlan/sonic-vlan.json` |
 | Intended | `intended_path_template` = `{{ obj.name }}.cfg` | `.json` | `<intended repo>/leaf01/sonic-vlan/sonic-vlan.json` |
 | Jinja snippet | `jinja_path_template` = `{{ obj.platform.network_driver }}.j2` | `.j2` | `<jinja repo>/sonic/sonic-vlan/sonic-vlan.j2` |
+
+A deeper path adds folders: for `/restconf/data/openconfig-system:system/ntp`, the backup of `leaf01` is `<backup repo>/leaf01/system/openconfig-system/ntp.json`.
 
 Only an extension written literally after the template's last `}}` is dropped. A device named `leaf01.example.com` keeps its full name as the folder.
 
@@ -52,7 +54,7 @@ A failed path is logged with [E3040](../admin/troubleshooting/E3040.md). The oth
 
 For each `YANG` rule, the intended job renders its snippet with the same Jinja environment, filters and GraphQL data as a device template. `{% include %}` and `{% import %}` resolve from the root of the Jinja repository.
 
-The output may be YAML or JSON. It must be either empty or a mapping with the single top-level key `<module>:<container>`. Empty output means nothing is configured and is stored as `{}`, which matches the `{}` a RESTCONF server returns for an empty container.
+The output may be YAML or JSON. It must be either empty or a mapping with the single top-level key a RESTCONF server returns for the path: the target node, qualified with its module, such as `sonic-vlan:sonic-vlan` for `/restconf/data/sonic-vlan:sonic-vlan` or `openconfig-system:ntp` for `/restconf/data/openconfig-system:system/ntp`. Empty output means nothing is configured and is stored as `{}`, which matches the `{}` a RESTCONF server returns for an empty container.
 
 ```jinja
 {% if config_context.sonic.vlans %}
@@ -83,7 +85,7 @@ If `yang_models_path` is set but libyang is not installed or the folder does not
 
 Each `YANG` rule loads its backup and intended documents and compares them with DeepDiff. **Missing** and **Extra** list the paths that differ, for example `root['sonic-port:sonic-port']['PORT']['PORT_LIST'][0]['mtu']`. If either file is missing, the rule is skipped, keeping its previous result, and [E3045](../admin/troubleshooting/E3045.md) is logged.
 
-The device's configuration diff shows one section per YANG path, headed `backup/<container>/<module>.json` and `intended/<container>/<module>.json`.
+The device's configuration diff shows one section per YANG path, headed `backup/<container>/<module>[/<subpath>].json` and `intended/<container>/<module>[/<subpath>].json`.
 
 ## Quick Start Guide (community SONiC)
 

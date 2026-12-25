@@ -887,6 +887,20 @@ class ConfigPlanModelTestCase(TestCase):
         self.assertEqual(config_plan.config_set, "test manual config")
         self.assertEqual(config_plan.plan_type, "manual")
 
+    def test_deleting_plan_result_keeps_config_plan(self):
+        config_plan = ConfigPlan.objects.create(
+            device=self.device,
+            plan_type="manual",
+            config_set="test manual config",
+            plan_result=self.job_result,
+        )
+
+        self.job_result.delete()
+
+        config_plan.refresh_from_db()
+        self.assertIsNone(config_plan.plan_result_id)
+        self.assertTrue(ConfigPlan.objects.filter(pk=config_plan.pk).exists())
+
 
 class RemediationSettingModelTestCase(TestCase):
     """Test Remediation Setting Model."""

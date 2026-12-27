@@ -996,9 +996,11 @@ class ConfigPlan(PrimaryModel):  # pylint: disable=too-many-ancestors
     )
     plan_result = models.ForeignKey(
         to="extras.JobResult",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name="config_plan",
         verbose_name="Plan Result",
+        blank=True,
+        null=True,
     )
     deploy_result = models.ForeignKey(
         to="extras.JobResult",

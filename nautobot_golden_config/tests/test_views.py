@@ -286,6 +286,24 @@ class ConfigPlanTestCase(
         }
         PLUGIN_CFG["postprocessing_subscribed"] = ["whatever"]
 
+    def test_config_plan_without_plan_result_renders_list_and_detail(self):
+        config_plan = models.ConfigPlan.objects.create(
+            device=Device.objects.get(name="Device 1"),
+            plan_type="manual",
+            config_set="Test Config Set Without Job Result",
+            plan_result=None,
+        )
+
+        self.add_permissions("nautobot_golden_config.view_configplan")
+
+        list_response = self.client.get(self._get_url("list"), headers={"HX-Request": "true"})
+        detail_response = self.client.get(config_plan.get_absolute_url())
+
+        self.assertHttpStatus(list_response, 200)
+        self.assertContains(list_response, config_plan.get_absolute_url())
+        self.assertHttpStatus(detail_response, 200)
+        self.assertContains(detail_response, "Test Config Set Without Job Result")
+
     @skip("TODO: 2.0 Figure out how to have pass.")
     def test_list_objects_with_constrained_permission(self):
         pass
@@ -696,12 +714,12 @@ class FilteredComplianceDeviceIdsTestCase(TestCase):
         assert cls.dev1.status.name == "Active", "fixture assumption violated: Device 1 must be Active"
         assert cls.dev2.status.name == "Staged", "fixture assumption violated: Device 2 must be Staged"
         assert cls.dev4.status.name == "Active", "fixture assumption violated: Device 4 must be Active"
-        assert (
-            cls.dev1.platform == cls.dev4.platform
-        ), "fixture assumption violated: Device 1 and 4 must share a platform"
-        assert (
-            cls.dev1.platform != cls.dev2.platform
-        ), "fixture assumption violated: Device 1 and 2 must have different platforms"
+        assert cls.dev1.platform == cls.dev4.platform, (
+            "fixture assumption violated: Device 1 and 4 must share a platform"
+        )
+        assert cls.dev1.platform != cls.dev2.platform, (
+            "fixture assumption violated: Device 1 and 2 must have different platforms"
+        )
         cls.rule_p1 = create_feature_rule_json(cls.dev1, feature="filt-feat-a")
         cls.rule_p2 = create_feature_rule_json(cls.dev2, feature="filt-feat-b")
 

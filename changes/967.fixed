@@ -1,0 +1,1 @@
+Deleting a job result linked to a config plan no longer deletes that plan. Plans remain visible after their plan result is removed.
